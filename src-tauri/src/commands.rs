@@ -497,6 +497,17 @@ pub fn remove_watched_folder(
 
 #[tauri::command]
 pub async fn search_directories(query: String) -> Vec<String> {
+    // Expand a leading "~" to the home directory
+    let query = match (query.strip_prefix('~'), dirs::home_dir()) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+            format!(
+                "{}{}",
+                home.display(),
+                if rest.is_empty() { "/" } else { rest }
+            )
+        }
+        _ => query,
+    };
     let mut results = Vec::new();
     let query_lower = query.to_lowercase();
 
@@ -545,7 +556,7 @@ pub async fn search_directories(query: String) -> Vec<String> {
 
     // 4. Standard directory search
     let path = Path::new(&query);
-    let is_path_query = query.contains('/') || query.contains('\\') || query.starts_with('~');
+    let is_path_query = query.contains('/') || query.contains('\\');
 
     // Determine the directory to search in and the prefix to match
     let (search_dir, prefix) = if query.ends_with('/') || query.ends_with('\\') {
