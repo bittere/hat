@@ -5,7 +5,11 @@ import type * as React from "react";
 
 import { cn } from "@/lib/utils";
 
-type InputProps = Omit<InputPrimitive.Props & React.RefAttributes<HTMLInputElement>, "size"> & {
+type InputProps = Omit<
+	InputPrimitive.Props & React.RefAttributes<HTMLInputElement>,
+	"size" | "style"
+> & {
+	style?: React.CSSProperties;
 	size?: "sm" | "default" | "lg" | number;
 	unstyled?: boolean;
 	nativeInput?: boolean;

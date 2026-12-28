@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "com.bittere.hat",
   "build": {
-    "beforeDevCommand": "deno task dev",
+    "beforeDevCommand": "bun run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "deno task build:tauri",
+    "beforeBuildCommand": "bun run build:tauri",
     "frontendDist": "../dist"
   },
   "app": {

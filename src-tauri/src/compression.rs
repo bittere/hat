@@ -668,12 +668,15 @@ impl Vips {
         let compression = (((100u8.saturating_sub(q)) as f32 / 100.0) * 9.0)
             .round()
             .clamp(0.0, 9.0) as u8;
-        let png_compression = match compression {
-            0..=1 => png::Compression::Fast,
-            2..=5 => png::Compression::Default,
-            _ => png::Compression::Best,
+        let deflate_level = match compression {
+            0..=1 => 1,
+            2..=5 => 6,
+            _ => 9,
         };
-        encoder.set_compression(png_compression);
+        // Set these separately: `set_compression` also picks a filter, and row filters
+        // make palette-indexed images larger.
+        encoder.set_deflate_compression(png::DeflateCompression::Level(deflate_level));
+        encoder.set_filter(png::Filter::NoFilter);
 
         let mut writer = encoder
             .write_header()

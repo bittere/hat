@@ -9,7 +9,7 @@ on:
       - "src/**"
       - "src-tauri/**"
       - "package.json"
-      - "deno.lock"
+      - "bun.lock"
       - "scripts/**"
       - "packaging/**"
       - ".github/workflows/**"
@@ -20,7 +20,7 @@ on:
       - "src/**"
       - "src-tauri/**"
       - "package.json"
-      - "deno.lock"
+      - "bun.lock"
       - "scripts/**"
       - "packaging/**"
 
@@ -38,9 +38,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # 1. Setup Deno so we can run your scripts
-      - name: Setup Deno
-        uses: denoland/setup-deno@v2
+      # 1. Setup Bun so we can run your scripts
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -54,16 +54,16 @@ jobs:
 
       # 2. Install frontend dependencies
       - name: Install frontend dependencies
-        run: deno install
+        run: bun install --frozen-lockfile
 
       # 3. Generate the libvips folder so Clippy doesn't crash!
       - name: Setup libvips
-        run: deno task setup:libvips
+        run: bun run setup:libvips
         env:
           LIBVIPS_TARGET: darwin-arm64
 
       - name: Run frontend lint (Biome)
-        run: deno task lint
+        run: bun run lint
 
       - name: Check formatting (Rust)
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
@@ -99,8 +99,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup Deno
-        uses: denoland/setup-deno@v2
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -119,10 +119,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - name: Install frontend dependencies
-        run: deno install
+        run: bun install --frozen-lockfile
 
       - name: Setup libvips
-        run: deno task setup:libvips
+        run: bun run setup:libvips
         env:
           LIBVIPS_TARGET: ${{ matrix.libvips_target }}
 
@@ -132,18 +132,18 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          deno eval '
+          bun -e '
             const path = "src-tauri/tauri.conf.json";
-            const config = JSON.parse(await Deno.readTextFile(path));
-            config.version = Deno.env.get("RELEASE_TAG").replace(/^v/, "");
-            await Deno.writeTextFile(path, JSON.stringify(config, null, 2) + "\n");
+            const config = await Bun.file(path).json();
+            config.version = process.env.RELEASE_TAG.replace(/^v/, "");
+            await Bun.write(path, JSON.stringify(config, null, 2) + "\n");
           '
 
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tauriScript: deno task tauri
+          tauriScript: bun run tauri
           tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
           releaseName: "Hat ${{ github.ref_name }}"
           releaseBody: "See the assets below to download and install."
