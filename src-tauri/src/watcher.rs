@@ -39,7 +39,17 @@ pub fn init_watcher(app: &tauri::AppHandle) {
     let handle = app.clone();
     let recent_files: Arc<Mutex<HashMap<PathBuf, Instant>>> = Arc::new(Mutex::new(HashMap::new()));
     let watcher_res = notify::recommended_watcher(move |res: Result<Event, _>| {
+        if let Err(ref e) = res {
+            error!("[watcher] Watch error: {e}");
+        }
         if let Ok(event) = res {
+            // macOS reports both sides of a rename as `Any`, without saying which is which
+            let unknown_rename = matches!(
+                event.kind,
+                EventKind::Modify(notify::event::ModifyKind::Name(
+                    notify::event::RenameMode::Any
+                ))
+            );
             let dominated = matches!(
                 event.kind,
                 EventKind::Create(_)
@@ -47,9 +57,14 @@ pub fn init_watcher(app: &tauri::AppHandle) {
                         notify::event::RenameMode::To
                     ))
             );
-            if dominated {
+            if dominated || unknown_rename {
                 for path in &event.paths {
                     let file_path = Path::new(path);
+
+                    // Skip the old name of a renamed file
+                    if unknown_rename && !file_path.exists() {
+                        continue;
+                    }
 
                     // Skip temporary/incomplete download files
                     if let Some(ext) = file_path.extension().and_then(|e| e.to_str()) {
@@ -109,7 +124,7 @@ pub fn init_watcher(app: &tauri::AppHandle) {
                             let p = path.to_path_buf();
                             std::thread::spawn(move || {
                                 if let Err(e) = crate::processor::process_file(&h, &v, &p) {
-                                    error!("[watcher] Error: {h:?}: {e}");
+                                    error!("[watcher] Failed to process {}: {e}", p.display());
                                 }
                             });
                         }
