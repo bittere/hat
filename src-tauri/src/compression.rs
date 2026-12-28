@@ -693,10 +693,6 @@ impl Vips {
             encoder.set_trns(trns);
         }
 
-        if flags.png_interlace {
-            encoder.set_animated(1, 0).ok();
-        }
-
         let compression = (((100u8.saturating_sub(q)) as f32 / 100.0) * 9.0)
             .round()
             .clamp(0.0, 9.0) as u8;
@@ -789,8 +785,9 @@ impl Vips {
         quality: u8,
         flags: &CompressionFlags,
     ) -> Result<u64> {
-        // Use imagequant for palette mode — much better quantization quality
-        if flags.png_palette {
+        // Use imagequant for palette mode — much better quantization quality.
+        // The png crate can't write interlaced files, so those go through libvips.
+        if flags.png_palette && !flags.png_interlace {
             match self.compress_png_imagequant(img, input, output, quality, flags) {
                 Ok(size) => return Ok(size),
                 Err(e) => {
@@ -809,21 +806,30 @@ impl Vips {
             .clamp(0.0, 9.0) as i32;
 
         let out = output_str(output)?;
-        let filter = flags.png_filter.as_deref().unwrap_or("248");
-        let bitdepth = if flags.png_bitdepth > 0 {
-            flags.png_bitdepth
-        } else {
-            16
-        };
-
         let mut parts = vec![
             format!("compression={}", compression),
             format!("Q={}", q),
             "effort=10".to_string(),
-            format!("filter={}", filter),
             "strip".to_string(),
-            format!("bitdepth={}", bitdepth),
         ];
+
+        if flags.png_palette {
+            let bitdepth = match flags.png_colors {
+                2 => 1,
+                3..=4 => 2,
+                5..=16 => 4,
+                _ => 8,
+            };
+            parts.push("palette".to_string());
+            parts.push(format!("bitdepth={}", bitdepth));
+        } else {
+            let filter = flags.png_filter.as_deref().unwrap_or("all");
+            parts.push(format!("filter={}", filter));
+            // Without an explicit depth, libvips keeps the depth of the source image.
+            if flags.png_bitdepth > 0 {
+                parts.push(format!("bitdepth={}", flags.png_bitdepth));
+            }
+        }
 
         if flags.png_interlace {
             parts.push("interlace=true".to_string());
