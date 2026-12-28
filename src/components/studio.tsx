@@ -3,8 +3,8 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FormatOptionsEditor } from "@/components/format-quality-settings";
 import type { FormatKey } from "@/components/format-select";
+import { ImageComparison } from "@/components/image-comparison";
 import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
 import { toastManager } from "@/components/ui/toast";
 import { cleanupStudioPreview, getFormatOptions, processStudioImage } from "@/lib/commands";
 import { extractFileName, formatBytes } from "@/lib/format";
@@ -41,7 +41,6 @@ export function Studio({ imagePath, onImagePathChange }: StudioProps) {
 	const [options, setOptions] = useState<FormatOptions | null>(null);
 	const [targetFormat, setTargetFormat] = useState<FormatKey>("jpeg");
 	const [output, setOutput] = useState<StudioOutput | null>(null);
-	const [comparison, setComparison] = useState(50);
 	const [processing, setProcessing] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const requestId = useRef(0);
@@ -158,56 +157,21 @@ export function Studio({ imagePath, onImagePathChange }: StudioProps) {
 				<div className="flex items-center justify-between gap-4 max-[800px]:pr-8">
 					<div className="min-w-0">
 						<h1 className="truncate font-semibold text-lg">{extractFileName(imagePath)}</h1>
-						<p className="text-muted-foreground text-xs">Drag the divider to compare</p>
+						<p className="text-muted-foreground text-xs">
+							Drag the divider to compare, scroll to zoom
+						</p>
 					</div>
 					<Button variant="outline" size="sm" onClick={pickImage}>
 						Choose another
 					</Button>
 				</div>
 
-				<div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border bg-muted">
-					{output && (
-						<img
-							src={convertFileSrc(output.path)}
-							alt="Compressed preview"
-							className="absolute inset-0 size-full object-contain"
-						/>
-					)}
-					<img
-						src={convertFileSrc(imagePath)}
-						alt="Original"
-						className="absolute inset-0 size-full object-contain"
-						style={{ clipPath: `inset(0 ${100 - comparison}% 0 0)` }}
-					/>
-					<div
-						className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow-md"
-						style={{ left: `${comparison}%` }}
-					>
-						<div className="-translate-1/2 absolute top-1/2 left-1/2 flex size-8 items-center justify-center rounded-full bg-white font-bold text-neutral-700 shadow">
-							↔
-						</div>
-					</div>
-					<input
-						type="range"
-						aria-label="Before and after comparison"
-						min={0}
-						max={100}
-						value={comparison}
-						onChange={(event) => setComparison(Number(event.target.value))}
-						className="absolute inset-0 size-full cursor-ew-resize opacity-0"
-					/>
-					<div className="pointer-events-none absolute top-3 left-3 rounded-md bg-black/60 px-2 py-1 text-white text-xs">
-						Original
-					</div>
-					<div className="pointer-events-none absolute top-3 right-3 rounded-md bg-black/60 px-2 py-1 text-white text-xs">
-						Compressed
-					</div>
-					{processing && (
-						<div className="absolute inset-0 flex items-center justify-center bg-background/30">
-							<Spinner className="size-6" />
-						</div>
-					)}
-				</div>
+				<ImageComparison
+					key={imagePath}
+					originalSrc={convertFileSrc(imagePath)}
+					compressedSrc={output && convertFileSrc(output.path)}
+					processing={processing}
+				/>
 
 				<div className="flex min-h-8 items-center justify-between text-sm">
 					{error ? (
