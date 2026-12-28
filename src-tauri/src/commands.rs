@@ -363,6 +363,8 @@ pub async fn compress_files(
     Ok(())
 }
 
+const STUDIO_PREVIEW_PREFIX: &str = "hat-studio-";
+
 #[derive(Serialize)]
 pub struct StudioOutput {
     path: String,
@@ -386,21 +388,37 @@ pub fn process_studio_image(
     let input = Path::new(&path);
     let format = ImageFormat::from_extension(&target_format)
         .ok_or_else(|| format!("Unsupported target format: {target_format}"))?;
-    let output = output_path.map(PathBuf::from).unwrap_or_else(|| {
-        let id = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        std::env::temp_dir().join(format!("hat-studio-{id}.{}", format.extension()))
-    });
+    let id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let preview = std::env::temp_dir().join(format!(
+        "{STUDIO_PREVIEW_PREFIX}{id}.{}",
+        format.extension()
+    ));
     let quality = options.quality(format);
     let flags = CompressionFlags::from_format_options(&options, format);
     let initial_size = std::fs::metadata(input)
         .map(|metadata| metadata.len())
         .map_err(|error| error.to_string())?;
     let output_size = vips
-        .compress(input, &output, quality, &flags, Some(format))
-        .map_err(|error| error.to_string())?;
+        .compress(input, &preview, quality, &flags, Some(format))
+        .map_err(|error| {
+            let _ = std::fs::remove_file(&preview);
+            error.to_string()
+        })?;
+
+    // Encode to a temporary file first: the destination may be the image being read, and
+    // libvips picks the encoder from the file extension, which the user can change.
+    let output = match output_path.map(PathBuf::from) {
+        Some(destination) => {
+            let copied = std::fs::copy(&preview, &destination);
+            let _ = std::fs::remove_file(&preview);
+            copied.map_err(|error| error.to_string())?;
+            destination
+        }
+        None => preview,
+    };
 
     Ok(StudioOutput {
         path: output.display().to_string(),
@@ -412,7 +430,12 @@ pub fn process_studio_image(
 #[tauri::command]
 pub fn cleanup_studio_preview(path: String) -> Result<(), String> {
     let path = PathBuf::from(path);
-    if path.starts_with(std::env::temp_dir()) && path.exists() {
+    let is_preview = path.parent() == Some(std::env::temp_dir().as_path())
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(STUDIO_PREVIEW_PREFIX));
+    if is_preview && path.exists() {
         std::fs::remove_file(path).map_err(|error| error.to_string())?;
     }
     Ok(())
