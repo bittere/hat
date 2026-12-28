@@ -129,6 +129,9 @@ type VipsWriteToMemoryFn = unsafe extern "C" fn(*mut c_void, *mut usize) -> *mut
 type VipsGetWidthFn = unsafe extern "C" fn(*mut c_void) -> c_int;
 type VipsGetHeightFn = unsafe extern "C" fn(*mut c_void) -> c_int;
 type VipsGetBandsFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+// Operations returning a new image through an out pointer. Variadic, so the same rules apply.
+type VipsUnaryOpFn = unsafe extern "C" fn(*mut c_void, *mut *mut c_void, ...) -> c_int;
+type VipsCacheSetMaxFn = unsafe extern "C" fn(c_int);
 type GFreeFn = unsafe extern "C" fn(*mut c_void);
 // VipsBandFormat enum value for VIPS_FORMAT_UCHAR
 const VIPS_FORMAT_UCHAR: c_int = 0;
@@ -292,6 +295,7 @@ pub struct Vips {
     fn_get_bands: VipsGetBandsFn,
     fn_g_free: GFreeFn,
     fn_new_from_memory_copy: VipsNewFromMemoryCopyFn,
+    fn_autorot: VipsUnaryOpFn,
 }
 
 impl Vips {
@@ -310,6 +314,11 @@ impl Vips {
             return Err(CompressionError::Vips("vips_init failed".into()));
         }
 
+        // libvips caches loads by filename, so a file replaced under the same name would
+        // otherwise be compressed from the old pixels.
+        let cache_set_max = *lib.get::<VipsCacheSetMaxFn>(b"vips_cache_set_max\0")?;
+        cache_set_max(0);
+
         let fn_new_from_file = *lib.get::<VipsNewFromFileFn>(b"vips_image_new_from_file\0")?;
         let fn_write_to_file = *lib.get::<VipsWriteToFileFn>(b"vips_image_write_to_file\0")?;
         let fn_object_unref = *lib.get::<GObjectUnrefFn>(b"g_object_unref\0")?;
@@ -323,6 +332,7 @@ impl Vips {
         let fn_g_free = *lib.get::<GFreeFn>(b"g_free\0")?;
         let fn_new_from_memory_copy =
             *lib.get::<VipsNewFromMemoryCopyFn>(b"vips_image_new_from_memory_copy\0")?;
+        let fn_autorot = *lib.get::<VipsUnaryOpFn>(b"vips_autorot\0")?;
 
         Ok(Self {
             _lib: lib,
@@ -337,6 +347,7 @@ impl Vips {
             fn_get_bands,
             fn_g_free,
             fn_new_from_memory_copy,
+            fn_autorot,
         })
     }
 
@@ -354,6 +365,24 @@ impl Vips {
         }
     }
 
+    /// Run an operation that writes its result to an out pointer.
+    fn run_op(
+        &self,
+        name: &str,
+        op: impl FnOnce(*mut *mut c_void) -> c_int,
+    ) -> Result<VipsImage<'_>> {
+        let mut out: *mut c_void = std::ptr::null_mut();
+        if op(&mut out) != 0 || out.is_null() {
+            return Err(CompressionError::Vips(format!(
+                "{} failed: {}",
+                name,
+                self.vips_error()
+            )));
+        }
+        Ok(VipsImage::new(out, self))
+    }
+
+    /// Load an image, applying its EXIF orientation since that tag is stripped on save.
     pub fn load_image(&self, path: &Path) -> Result<VipsImage<'_>> {
         let cpath = path_to_cstring(path)?;
         let img = unsafe { (self.fn_new_from_file)(cpath.as_ptr(), std::ptr::null::<c_char>()) };
@@ -364,7 +393,10 @@ impl Vips {
                 self.vips_error()
             )));
         }
-        Ok(VipsImage::new(img, self))
+        let img = VipsImage::new(img, self);
+        self.run_op("vips_autorot", |out| unsafe {
+            (self.fn_autorot)(img.as_ptr(), out, std::ptr::null::<c_char>())
+        })
     }
 
     fn save_image(&self, img: *mut c_void, path_with_opts: &str) -> Result<()> {
