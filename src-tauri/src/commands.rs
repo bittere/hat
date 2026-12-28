@@ -153,7 +153,23 @@ pub fn recompress(
 
     let format =
         ImageFormat::from_path(input).ok_or_else(|| "Unsupported image format".to_string())?;
-    let output = compressed_output_path(input, None)
+    let opts = app
+        .state::<Mutex<crate::config::ConfigManager>>()
+        .lock()
+        .map(|c| c.config.format_options.clone())
+        .map_err(|e| e.to_string())?;
+    // Follow the same conversion rule that produced the original result
+    let convert_to = opts.convert_to(format);
+    let dest_format = convert_to.unwrap_or(format);
+    let flags = CompressionFlags::from_format_options(&opts, dest_format);
+    // Failed entries have no previous quality, so retry them with the configured one
+    let quality: u8 = if previous_quality == 0 {
+        opts.quality(dest_format)
+    } else {
+        previous_quality.saturating_add(10).min(100)
+    };
+
+    let output = compressed_output_path(input, convert_to.map(|f| f.extension()))
         .ok_or_else(|| "Could not determine output path".to_string())?;
     let initial_size = std::fs::metadata(input)
         .map(|m| m.len())
@@ -173,17 +189,7 @@ pub fn recompress(
         },
     );
 
-    let flags = app
-        .state::<Mutex<crate::config::ConfigManager>>()
-        .lock()
-        .map(|c| {
-            let opts = &c.config.format_options;
-            CompressionFlags::from_format_options(opts, format)
-        })
-        .unwrap_or_default();
-
-    let quality: u8 = previous_quality.saturating_add(10).min(100);
-    let compressed_size = match vips.compress(input, &output, quality, &flags, None) {
+    let compressed_size = match vips.compress(input, &output, quality, &flags, convert_to) {
         Ok(s) => s,
         Err(e) => {
             let err_msg = e.to_string();
@@ -205,7 +211,7 @@ pub fn recompress(
         initial_size,
         compressed_size,
         initial_format: format.to_string(),
-        final_format: format.to_string(),
+        final_format: dest_format.to_string(),
         quality,
         timestamp,
         original_deleted: false,
@@ -272,14 +278,7 @@ pub fn convert_image(
         .lock()
         .map(|c| {
             let opts = &c.config.format_options;
-            let q = match dest_format {
-                ImageFormat::Png => opts.png.quality,
-                ImageFormat::Jpeg => opts.jpeg.quality,
-                ImageFormat::WebP => opts.webp.quality,
-                ImageFormat::Avif => opts.avif.quality,
-                ImageFormat::Heif => opts.heif.quality,
-                ImageFormat::Tiff => opts.tiff.quality,
-            };
+            let q = opts.quality(dest_format);
             let flags = CompressionFlags::from_format_options(opts, dest_format);
             (q, flags)
         })
@@ -394,14 +393,7 @@ pub fn process_studio_image(
             .as_nanos();
         std::env::temp_dir().join(format!("hat-studio-{id}.{}", format.extension()))
     });
-    let quality = match format {
-        ImageFormat::Png => options.png.quality,
-        ImageFormat::Jpeg => options.jpeg.quality,
-        ImageFormat::WebP => options.webp.quality,
-        ImageFormat::Avif => options.avif.quality,
-        ImageFormat::Heif => options.heif.quality,
-        ImageFormat::Tiff => options.tiff.quality,
-    };
+    let quality = options.quality(format);
     let flags = CompressionFlags::from_format_options(&options, format);
     let initial_size = std::fs::metadata(input)
         .map(|metadata| metadata.len())

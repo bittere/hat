@@ -1,3 +1,4 @@
+use crate::compression::ImageFormat;
 use log::error;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -150,6 +151,34 @@ pub struct FormatOptions {
     pub heif: HeifConfig,
     #[serde(default = "default_tiff_config")]
     pub tiff: TiffConfig,
+}
+
+impl FormatOptions {
+    /// The configured quality for a format.
+    pub fn quality(&self, format: ImageFormat) -> u8 {
+        match format {
+            ImageFormat::Png => self.png.quality,
+            ImageFormat::Jpeg => self.jpeg.quality,
+            ImageFormat::WebP => self.webp.quality,
+            ImageFormat::Avif => self.avif.quality,
+            ImageFormat::Heif => self.heif.quality,
+            ImageFormat::Tiff => self.tiff.quality,
+        }
+    }
+
+    /// The format that images of this format should be converted to, if any.
+    pub fn convert_to(&self, format: ImageFormat) -> Option<ImageFormat> {
+        match format {
+            ImageFormat::Png => &self.png.convert_to,
+            ImageFormat::Jpeg => &self.jpeg.convert_to,
+            ImageFormat::WebP => &self.webp.convert_to,
+            ImageFormat::Avif => &self.avif.convert_to,
+            ImageFormat::Heif => &self.heif.convert_to,
+            ImageFormat::Tiff => &self.tiff.convert_to,
+        }
+        .as_deref()
+        .and_then(ImageFormat::from_extension)
+    }
 }
 
 fn default_webp_config() -> WebpConfig {
