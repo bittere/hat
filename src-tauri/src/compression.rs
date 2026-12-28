@@ -926,14 +926,9 @@ impl Vips {
         flags: &CompressionFlags,
     ) -> Result<u64> {
         let q = quality.clamp(1, 100);
-        let effort = if flags.webp_effort > 0 {
-            flags.webp_effort
-        } else {
-            4
-        };
         let mut parts = vec![
             format!("Q={}", q),
-            format!("effort={}", effort),
+            format!("effort={}", flags.webp_effort),
             "keep=icc".to_string(),
         ];
         if flags.webp_lossless {
@@ -994,14 +989,9 @@ impl Vips {
         flags: &CompressionFlags,
     ) -> Result<u64> {
         let q = quality.clamp(1, 100);
-        let effort = if flags.avif_effort > 0 {
-            flags.avif_effort
-        } else {
-            4
-        };
         let mut parts = vec![
             format!("Q={}", q),
-            format!("effort={}", effort),
+            format!("effort={}", flags.avif_effort),
             "keep=icc".to_string(),
         ];
         if flags.avif_lossless {
@@ -1059,14 +1049,9 @@ impl Vips {
         flags: &CompressionFlags,
     ) -> Result<u64> {
         let q = quality.clamp(1, 100);
-        let effort = if flags.heif_effort > 0 {
-            flags.heif_effort
-        } else {
-            4
-        };
         let mut parts = vec![
             format!("Q={}", q),
-            format!("effort={}", effort),
+            format!("effort={}", flags.heif_effort),
             "keep=icc".to_string(),
         ];
         if flags.heif_lossless {
