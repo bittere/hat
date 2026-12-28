@@ -111,6 +111,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "./src-tauri -> target"
+          # Both macOS targets build on arm64 runners, so without this they share one cache.
+          key: ${{ matrix.libvips_target }}
 
       - name: Install dependencies (ubuntu only)
         if: matrix.platform == 'ubuntu-22.04'
