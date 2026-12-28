@@ -131,10 +131,16 @@ type VipsGetHeightFn = unsafe extern "C" fn(*mut c_void) -> c_int;
 type VipsGetBandsFn = unsafe extern "C" fn(*mut c_void) -> c_int;
 // Operations returning a new image through an out pointer. Variadic, so the same rules apply.
 type VipsUnaryOpFn = unsafe extern "C" fn(*mut c_void, *mut *mut c_void, ...) -> c_int;
+type VipsColourspaceFn = unsafe extern "C" fn(*mut c_void, *mut *mut c_void, c_int, ...) -> c_int;
+type VipsIccTransformFn =
+    unsafe extern "C" fn(*mut c_void, *mut *mut c_void, *const c_char, ...) -> c_int;
+type VipsGetTypeofFn = unsafe extern "C" fn(*mut c_void, *const c_char) -> usize;
 type VipsCacheSetMaxFn = unsafe extern "C" fn(c_int);
 type GFreeFn = unsafe extern "C" fn(*mut c_void);
 // VipsBandFormat enum value for VIPS_FORMAT_UCHAR
 const VIPS_FORMAT_UCHAR: c_int = 0;
+// VipsInterpretation enum value for VIPS_INTERPRETATION_sRGB
+const VIPS_INTERPRETATION_SRGB: c_int = 22;
 // Non-variadic: creates a VipsImage from a copy of a memory buffer
 type VipsNewFromMemoryCopyFn =
     unsafe extern "C" fn(*const c_void, usize, c_int, c_int, c_int, c_int) -> *mut c_void;
@@ -296,6 +302,10 @@ pub struct Vips {
     fn_g_free: GFreeFn,
     fn_new_from_memory_copy: VipsNewFromMemoryCopyFn,
     fn_autorot: VipsUnaryOpFn,
+    fn_copy: VipsUnaryOpFn,
+    fn_colourspace: VipsColourspaceFn,
+    fn_icc_transform: VipsIccTransformFn,
+    fn_get_typeof: VipsGetTypeofFn,
 }
 
 impl Vips {
@@ -333,6 +343,10 @@ impl Vips {
         let fn_new_from_memory_copy =
             *lib.get::<VipsNewFromMemoryCopyFn>(b"vips_image_new_from_memory_copy\0")?;
         let fn_autorot = *lib.get::<VipsUnaryOpFn>(b"vips_autorot\0")?;
+        let fn_copy = *lib.get::<VipsUnaryOpFn>(b"vips_copy\0")?;
+        let fn_colourspace = *lib.get::<VipsColourspaceFn>(b"vips_colourspace\0")?;
+        let fn_icc_transform = *lib.get::<VipsIccTransformFn>(b"vips_icc_transform\0")?;
+        let fn_get_typeof = *lib.get::<VipsGetTypeofFn>(b"vips_image_get_typeof\0")?;
 
         Ok(Self {
             _lib: lib,
@@ -348,6 +362,10 @@ impl Vips {
             fn_g_free,
             fn_new_from_memory_copy,
             fn_autorot,
+            fn_copy,
+            fn_colourspace,
+            fn_icc_transform,
+            fn_get_typeof,
         })
     }
 
@@ -413,9 +431,33 @@ impl Vips {
         Ok(())
     }
 
-    /// Extract raw pixel data from a VipsImage as RGBA u8 bytes.
+    /// Convert to 8-bit sRGB, using the embedded colour profile if there is one.
+    fn to_srgb(&self, img: &VipsImage<'_>) -> Result<VipsImage<'_>> {
+        let end = std::ptr::null::<c_char>();
+        if unsafe { (self.fn_get_typeof)(img.as_ptr(), c"icc-profile-data".as_ptr()) } != 0 {
+            match self.run_op("vips_icc_transform", |out| unsafe {
+                (self.fn_icc_transform)(
+                    img.as_ptr(),
+                    out,
+                    c"srgb".as_ptr(),
+                    c"embedded".as_ptr(),
+                    1 as c_int,
+                    end,
+                )
+            }) {
+                Ok(converted) => return Ok(converted),
+                Err(e) => warn!("[compression] Ignoring embedded colour profile: {}", e),
+            }
+        }
+        self.run_op("vips_colourspace", |out| unsafe {
+            (self.fn_colourspace)(img.as_ptr(), out, VIPS_INTERPRETATION_SRGB, end)
+        })
+    }
+
+    /// Extract raw pixel data from a VipsImage as sRGB RGBA u8 bytes.
     /// Returns (width, height, rgba_bytes).
     pub fn extract_rgba(&self, img: &VipsImage<'_>) -> Result<(u32, u32, Vec<u8>)> {
+        let img = self.to_srgb(img)?;
         let width = unsafe { (self.fn_get_width)(img.as_ptr()) } as u32;
         let height = unsafe { (self.fn_get_height)(img.as_ptr()) } as u32;
         let bands = unsafe { (self.fn_get_bands)(img.as_ptr()) } as u32;
@@ -497,8 +539,9 @@ impl Vips {
         Ok((width, height, rgba))
     }
 
-    /// Quantize RGBA pixel data using libimagequant and reconstruct an RGB buffer.
-    fn quantize_rgba_to_rgb(
+    /// Quantize RGBA pixel data using libimagequant and reconstruct the pixels.
+    /// Returns the band count (4 if anything is transparent, otherwise 3) and the buffer.
+    fn quantize_rgba(
         &self,
         rgba: &[u8],
         width: u32,
@@ -506,9 +549,9 @@ impl Vips {
         quality: u8,
         max_colors: u16,
         dithering: f32,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<(usize, Vec<u8>)> {
         info!(
-            "[compression] quantize_rgba_to_rgb: {}x{} image, {} bytes RGBA, dither={}",
+            "[compression] quantize_rgba: {}x{} image, {} bytes RGBA, dither={}",
             width,
             height,
             rgba.len(),
@@ -552,49 +595,40 @@ impl Vips {
 
         let remap_quality = quantized.quantization_quality().unwrap_or(0);
         info!(
-            "[compression] quantize_rgba_to_rgb: {} palette colors, quality={}",
+            "[compression] quantize_rgba: {} palette colors, quality={}",
             palette.len(),
             remap_quality
         );
 
-        let mut rgb = vec![0u8; pixel_count * 3];
-        for (&idx, dst) in indexed_pixels
-            .iter()
-            .zip(rgb.as_chunks_mut::<3>().0.iter_mut())
-        {
+        let bands = if palette.iter().any(|c| c.a < 255) {
+            4
+        } else {
+            3
+        };
+        let mut out = Vec::with_capacity(pixel_count * bands);
+        for &idx in &indexed_pixels {
             let c = &palette[idx as usize];
-            dst[0] = c.r;
-            dst[1] = c.g;
-            dst[2] = c.b;
+            out.extend_from_slice(&[c.r, c.g, c.b, c.a][..bands]);
         }
 
-        Ok(rgb)
+        Ok((bands, out))
     }
 
-    /// Quantize from pre-extracted RGBA, returning (width, height, rgb).
-    #[allow(dead_code)]
-    pub fn quantize_cached_rgba_to_rgb(
+    /// Create an sRGB VipsImage from raw RGB or RGBA data in memory.
+    fn load_image_from_pixels(
         &self,
-        rgba: &[u8],
+        pixels: &[u8],
         width: u32,
         height: u32,
-        quality: u8,
-        max_colors: u16,
-        dithering: f32,
-    ) -> Result<(u32, u32, Vec<u8>)> {
-        let rgb = self.quantize_rgba_to_rgb(rgba, width, height, quality, max_colors, dithering)?;
-        Ok((width, height, rgb))
-    }
-
-    /// Create a VipsImage from raw RGB data in memory.
-    fn load_image_from_rgb(&self, rgb: &[u8], width: u32, height: u32) -> Result<VipsImage<'_>> {
+        bands: usize,
+    ) -> Result<VipsImage<'_>> {
         let img = unsafe {
             (self.fn_new_from_memory_copy)(
-                rgb.as_ptr() as *const c_void,
-                rgb.len(),
+                pixels.as_ptr() as *const c_void,
+                pixels.len(),
                 width as c_int,
                 height as c_int,
-                3, // RGB bands
+                bands as c_int,
                 VIPS_FORMAT_UCHAR,
             )
         };
@@ -604,7 +638,34 @@ impl Vips {
                 self.vips_error()
             )));
         }
-        Ok(VipsImage::new(img, self))
+        let img = VipsImage::new(img, self);
+        // Tag as sRGB so savers treat the fourth band as alpha
+        self.run_op("vips_copy", |out| unsafe {
+            (self.fn_copy)(
+                img.as_ptr(),
+                out,
+                c"interpretation".as_ptr(),
+                VIPS_INTERPRETATION_SRGB,
+                std::ptr::null::<c_char>(),
+            )
+        })
+    }
+
+    /// Reduce an image's colours before saving it. Returns `None` if that fails, in which
+    /// case the original should be saved instead.
+    fn quantize_image(
+        &self,
+        img: &VipsImage<'_>,
+        quality: u8,
+        max_colors: u16,
+    ) -> Option<VipsImage<'_>> {
+        self.extract_rgba(img)
+            .and_then(|(w, h, rgba)| {
+                let (bands, pixels) = self.quantize_rgba(&rgba, w, h, quality, max_colors, 0.0)?;
+                self.load_image_from_pixels(&pixels, w, h, bands)
+            })
+            .inspect_err(|e| warn!("[compression] Quantize failed, using original: {}", e))
+            .ok()
     }
 
     /// Quantize an image with libimagequant and encode as indexed PNG.
@@ -885,27 +946,11 @@ impl Vips {
 
         info!("[compression] JPEG save params: {}", suffix);
 
-        let _quantized;
-        let save_ptr = if flags.jpeg_quantize {
-            match self.extract_rgba(img).and_then(|(w, h, rgba)| {
-                let rgb =
-                    self.quantize_rgba_to_rgb(&rgba, w, h, quality, flags.jpeg_colors, 0.0)?;
-                self.load_image_from_rgb(&rgb, w, h)
-            }) {
-                Ok(qi) => {
-                    _quantized = qi;
-                    _quantized.as_ptr()
-                }
-                Err(e) => {
-                    warn!("[compression] JPEG quantize failed, falling back: {}", e);
-                    img.as_ptr()
-                }
-            }
-        } else {
-            img.as_ptr()
-        };
-
-        self.save_image(save_ptr, &suffix)?;
+        let quantized = flags
+            .jpeg_quantize
+            .then(|| self.quantize_image(img, quality, flags.jpeg_colors))
+            .flatten();
+        self.save_image(quantized.as_ref().unwrap_or(img).as_ptr(), &suffix)?;
 
         let size = fs::metadata(output)?.len();
         info!(
@@ -948,27 +993,11 @@ impl Vips {
 
         info!("[compression] WebP save params: {}", suffix);
 
-        let _quantized;
-        let save_ptr = if flags.webp_quantize {
-            match self.extract_rgba(img).and_then(|(w, h, rgba)| {
-                let rgb =
-                    self.quantize_rgba_to_rgb(&rgba, w, h, quality, flags.webp_colors, 0.0)?;
-                self.load_image_from_rgb(&rgb, w, h)
-            }) {
-                Ok(qi) => {
-                    _quantized = qi;
-                    _quantized.as_ptr()
-                }
-                Err(e) => {
-                    warn!("[compression] WebP quantize failed, falling back: {}", e);
-                    img.as_ptr()
-                }
-            }
-        } else {
-            img.as_ptr()
-        };
-
-        self.save_image(save_ptr, &suffix)?;
+        let quantized = flags
+            .webp_quantize
+            .then(|| self.quantize_image(img, quality, flags.webp_colors))
+            .flatten();
+        self.save_image(quantized.as_ref().unwrap_or(img).as_ptr(), &suffix)?;
 
         let size = fs::metadata(output)?.len();
         info!(
@@ -1008,27 +1037,11 @@ impl Vips {
 
         info!("[compression] AVIF save params: {}", suffix);
 
-        let _quantized;
-        let save_ptr = if flags.avif_quantize {
-            match self.extract_rgba(img).and_then(|(w, h, rgba)| {
-                let rgb =
-                    self.quantize_rgba_to_rgb(&rgba, w, h, quality, flags.avif_colors, 0.0)?;
-                self.load_image_from_rgb(&rgb, w, h)
-            }) {
-                Ok(qi) => {
-                    _quantized = qi;
-                    _quantized.as_ptr()
-                }
-                Err(e) => {
-                    warn!("[compression] AVIF quantize failed, falling back: {}", e);
-                    img.as_ptr()
-                }
-            }
-        } else {
-            img.as_ptr()
-        };
-
-        self.save_image(save_ptr, &suffix)?;
+        let quantized = flags
+            .avif_quantize
+            .then(|| self.quantize_image(img, quality, flags.avif_colors))
+            .flatten();
+        self.save_image(quantized.as_ref().unwrap_or(img).as_ptr(), &suffix)?;
 
         let size = fs::metadata(output)?.len();
         info!(
@@ -1065,27 +1078,11 @@ impl Vips {
 
         info!("[compression] HEIF save params: {}", suffix);
 
-        let _quantized;
-        let save_ptr = if flags.heif_quantize {
-            match self.extract_rgba(img).and_then(|(w, h, rgba)| {
-                let rgb =
-                    self.quantize_rgba_to_rgb(&rgba, w, h, quality, flags.heif_colors, 0.0)?;
-                self.load_image_from_rgb(&rgb, w, h)
-            }) {
-                Ok(qi) => {
-                    _quantized = qi;
-                    _quantized.as_ptr()
-                }
-                Err(e) => {
-                    warn!("[compression] HEIF quantize failed, falling back: {}", e);
-                    img.as_ptr()
-                }
-            }
-        } else {
-            img.as_ptr()
-        };
-
-        self.save_image(save_ptr, &suffix)?;
+        let quantized = flags
+            .heif_quantize
+            .then(|| self.quantize_image(img, quality, flags.heif_colors))
+            .flatten();
+        self.save_image(quantized.as_ref().unwrap_or(img).as_ptr(), &suffix)?;
 
         let size = fs::metadata(output)?.len();
         info!(
@@ -1128,27 +1125,11 @@ impl Vips {
 
         info!("[compression] TIFF save params: {}", suffix);
 
-        let _quantized;
-        let save_ptr = if flags.tiff_quantize {
-            match self.extract_rgba(img).and_then(|(w, h, rgba)| {
-                let rgb =
-                    self.quantize_rgba_to_rgb(&rgba, w, h, quality, flags.tiff_colors, 0.0)?;
-                self.load_image_from_rgb(&rgb, w, h)
-            }) {
-                Ok(qi) => {
-                    _quantized = qi;
-                    _quantized.as_ptr()
-                }
-                Err(e) => {
-                    warn!("[compression] TIFF quantize failed, falling back: {}", e);
-                    img.as_ptr()
-                }
-            }
-        } else {
-            img.as_ptr()
-        };
-
-        self.save_image(save_ptr, &suffix)?;
+        let quantized = flags
+            .tiff_quantize
+            .then(|| self.quantize_image(img, quality, flags.tiff_colors))
+            .flatten();
+        self.save_image(quantized.as_ref().unwrap_or(img).as_ptr(), &suffix)?;
 
         let size = fs::metadata(output)?.len();
         info!(
