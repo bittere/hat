@@ -1,0 +1,25 @@
+# Repackages the .deb built by CI (.github/workflows/build.yml).
+# Expects HAT_VERSION in the environment, and the .deb and LICENSE next to this file.
+pkgname=hat
+_debver="${HAT_VERSION:?HAT_VERSION must be set}"
+pkgver="${_debver//-/}" # pkgver can't contain hyphens (0.9.0-beta -> 0.9.0beta)
+pkgrel=1
+pkgdesc="Fast, local image compressor that watches folders automatically"
+arch=('x86_64')
+url="https://github.com/bittere/hat"
+license=('MIT')
+depends=('cairo' 'dbus' 'gdk-pixbuf2' 'glib2' 'glibc' 'gtk3' 'hicolor-icon-theme'
+         'libayatana-appindicator' 'libgcc' 'libsoup3' 'libstdc++' 'webkit2gtk-4.1')
+options=('!strip' '!debug')
+source=("hat_${_debver}_amd64.deb" 'LICENSE')
+sha256sums=('SKIP' 'SKIP') # both come from the same CI run
+
+package() {
+	bsdtar -xf data.tar.gz -C "$pkgdir"
+
+	sed -i -e 's/^Categories=.*/Categories=Graphics;/' \
+		-e "s/^Comment=.*/Comment=$pkgdesc/" \
+		"$pkgdir/usr/share/applications/hat.desktop"
+
+	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

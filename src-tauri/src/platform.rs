@@ -42,11 +42,11 @@ pub fn get_lib_filename() -> &'static str {
     }
     #[cfg(target_os = "macos")]
     {
-        "libvips-cpp.8.17.3.dylib"
+        "libvips-cpp.8.18.8.dylib"
     }
     #[cfg(target_os = "linux")]
     {
-        "libvips-cpp.so.8.17.3"
+        "libvips-cpp.so.8.18.8"
     }
 }
 

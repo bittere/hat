@@ -1,12 +1,29 @@
 import { spawnSync } from "child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "fs";
+import { createHash } from "crypto";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "fs";
 import { join } from "path";
 
 const REPO = "lovell/sharp-libvips";
 const ASSET_NAME = "npm-workspace.tar.xz";
+// Pinned sharp-libvips release (ships libvips 8.18.8). When bumping, also update the
+// checksum and the library filenames in src-tauri/src/platform.rs.
+const RELEASE_TAG = "v1.3.5";
+const ASSET_SHA256 = "95b67a8127b84d3d2955cfe64cda1e72914ad6e9b9b79fc62ab0933721ce7fb4";
+const DOWNLOAD_URL = `https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ASSET_NAME}`;
 const ROOT = join(import.meta.dirname!, "..");
 const VENDOR_DIR = join(ROOT, "vendor", "libvips");
 const STAGE_DIR = join(ROOT, "src-tauri", "libvips");
+const VERSION_FILE = join(VENDOR_DIR, ".release-tag");
+const PLATFORM_RS = join(ROOT, "src-tauri", "src", "platform.rs");
 
 function getTargetDouble(): string {
   // Allow override via environment variable (e.g., "darwin-x64", "linux-x64")
@@ -36,20 +53,21 @@ function getTargetDouble(): string {
   return `${platform}-${arch}`;
 }
 
-async function getLatestDownloadUrl(): Promise<{ url: string; tag: string }> {
-  const headers: Record<string, string> = { Accept: "application/vnd.github+json" };
-  if (process.env.GITHUB_TOKEN) {
-    headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+function verifyChecksum(path: string): void {
+  const actual = createHash("sha256").update(readFileSync(path)).digest("hex");
+  if (actual !== ASSET_SHA256) {
+    unlinkSync(path);
+    throw new Error(`Checksum mismatch for ${ASSET_NAME}: expected ${ASSET_SHA256}, got ${actual}`);
   }
-  const res = await fetch(
-    `https://api.github.com/repos/${REPO}/releases/latest`,
-    { headers },
-  );
-  if (!res.ok) throw new Error(`GitHub API error: ${res.status}`);
-  const release = (await res.json()) as { tag_name: string; assets: { name: string; browser_download_url: string }[] };
-  const asset = release.assets.find((a) => a.name === ASSET_NAME);
-  if (!asset) throw new Error(`Asset "${ASSET_NAME}" not found in release ${release.tag_name}`);
-  return { url: asset.browser_download_url, tag: release.tag_name };
+}
+
+// The app loads libvips by exact filename, so a mismatch would silently disable compression.
+function verifyLibraryName(libDir: string): void {
+  const lib = readdirSync(libDir).find((f) => /^libvips.*\.(dll|dylib|so\.[\d.]+)$/.test(f));
+  if (!lib) throw new Error(`No libvips library found in ${libDir}`);
+  if (!readFileSync(PLATFORM_RS, "utf8").includes(`"${lib}"`)) {
+    throw new Error(`${lib} does not match the filename expected by ${PLATFORM_RS}`);
+  }
 }
 
 async function downloadWithProgress(url: string, outputPath: string): Promise<void> {
@@ -94,16 +112,18 @@ async function main() {
   
   const sourceLib = join(VENDOR_DIR, target, "lib");
 
-  // Download and extract if not already present
-  if (!existsSync(sourceLib)) {
-    const { url, tag } = await getLatestDownloadUrl();
-    console.log(`Latest release: ${tag}`);
+  const vendoredTag = existsSync(VERSION_FILE) ? readFileSync(VERSION_FILE, "utf8").trim() : null;
 
+  // Download and extract if the pinned release is not already present
+  if (vendoredTag !== RELEASE_TAG || !existsSync(sourceLib)) {
+    console.log(`Pinned release: ${RELEASE_TAG}`);
+
+    rmSync(VENDOR_DIR, { recursive: true, force: true });
     mkdirSync(VENDOR_DIR, { recursive: true });
     const archivePath = join(VENDOR_DIR, ASSET_NAME);
 
-    console.log(`Downloading ${url}...`);
-    await downloadWithProgress(url, archivePath);
+    await downloadWithProgress(DOWNLOAD_URL, archivePath);
+    verifyChecksum(archivePath);
 
     console.log(`Extracting to ${VENDOR_DIR}...`);
     console.log(`Archive path: ${archivePath}`);
@@ -133,7 +153,7 @@ async function main() {
     }
 
     unlinkSync(archivePath);
-    console.log(`libvips ${tag} downloaded and extracted.`);
+    console.log(`libvips ${RELEASE_TAG} downloaded and extracted.`);
     
     // Verify the extraction was successful
     if (!existsSync(sourceLib)) {
@@ -146,12 +166,16 @@ async function main() {
       }
       throw new Error(`Expected directory ${sourceLib} not found after extraction. Check tar archive structure.`);
     }
+    writeFileSync(VERSION_FILE, RELEASE_TAG);
   } else {
     console.log("libvips already downloaded, skipping.");
   }
 
-  // Stage platform libs to src-tauri/libvips
+  verifyLibraryName(sourceLib);
+
+  // Stage platform libs to src-tauri/libvips, clearing any previously staged version
   console.log(`Staging libs from ${sourceLib} to ${STAGE_DIR}...`);
+  rmSync(STAGE_DIR, { recursive: true, force: true });
   mkdirSync(STAGE_DIR, { recursive: true });
   cpSync(sourceLib, STAGE_DIR, { recursive: true });
 
