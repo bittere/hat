@@ -1,5 +1,6 @@
 import { PowerLinear, SettingsLinear, SidebarMinimalisticLinear } from "@solar-icons/react-perf";
 import { useCallback, useRef, useState } from "react";
+import { DitherBackground } from "@/components/dither-background";
 import { DragOverlay } from "@/components/drag-overlay";
 import { SettingsDialog } from "@/components/settings-dialog";
 import { Sidebar } from "@/components/sidebar";
@@ -87,7 +88,8 @@ function App() {
 			</div>
 			<Sidebar open={sidebarOpen} history={history} />
 			<main className="relative flex min-w-0 flex-1 items-center justify-center">
-				<img src="/app-icon.svg" className="size-48" alt="Hat" />
+				<DitherBackground />
+				<img src="/app-icon.svg" className="relative size-48" alt="Hat" />
 				<Dialog open={studioOpen} onOpenChange={setStudioOpen}>
 					<DialogPopup
 						className="h-[78vh] w-[90vw] max-w-5xl max-[800px]:h-[calc(100vh-2rem)]"
