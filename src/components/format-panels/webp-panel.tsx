@@ -1,5 +1,7 @@
 import { FormatQualitySlider } from "@/components/format-quality-slider";
+import { OptionSelect } from "@/components/option-select";
 import { SettingsSwitch } from "@/components/ui/settings-switch";
+import { WEBP_PRESET_OPTIONS } from "@/lib/format-option-constants";
 import type { WebpConfig } from "@/lib/types";
 
 interface WebpPanelProps {
@@ -19,6 +21,13 @@ export function WebpPanel({ config, onQualityChange, onFieldChange }: WebpPanelP
 				min={0}
 				max={6}
 			/>
+			<OptionSelect
+				label="Preset"
+				description="Tune lossy compression for a type of image."
+				value={config.preset}
+				onValueChange={(val) => onFieldChange("preset", val)}
+				options={WEBP_PRESET_OPTIONS}
+			/>
 			<SettingsSwitch
 				checked={config.lossless}
 				onCheckedChange={(val) => onFieldChange("lossless", val)}
@@ -36,6 +45,12 @@ export function WebpPanel({ config, onQualityChange, onFieldChange }: WebpPanelP
 				onCheckedChange={(val) => onFieldChange("smart_subsample", val)}
 				title="Smart Subsampling"
 				description="Higher quality chroma subsampling."
+			/>
+			<SettingsSwitch
+				checked={config.smart_deblock}
+				onCheckedChange={(val) => onFieldChange("smart_deblock", val)}
+				title="Smart Deblocking"
+				description="Cleaner low-contrast edges, but much slower to encode."
 			/>
 			<FormatQualitySlider
 				label="Alpha Quality"

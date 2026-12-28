@@ -157,6 +157,8 @@ pub struct CompressionFlags {
     pub png_bitdepth: u8,
     pub png_filter: Option<String>,
     pub png_colors: u16,
+    pub png_compression: u8,
+    pub png_min_quality: u8,
     // Quantization (non-PNG formats)
     pub jpeg_quantize: bool,
     pub jpeg_colors: u16,
@@ -174,11 +176,15 @@ pub struct CompressionFlags {
     pub jpeg_subsample_mode: Option<String>,
     pub jpeg_trellis_quant: bool,
     pub jpeg_overshoot_deringing: bool,
+    pub jpeg_optimize_scans: bool,
+    pub jpeg_quant_table: u8,
     // WebP
     pub webp_effort: u8,
     pub webp_lossless: bool,
     pub webp_near_lossless: bool,
     pub webp_smart_subsample: bool,
+    pub webp_smart_deblock: bool,
+    pub webp_preset: Option<String>,
     pub webp_alpha_q: u8,
     // AVIF
     pub avif_effort: u8,
@@ -192,6 +198,7 @@ pub struct CompressionFlags {
     // TIFF
     pub tiff_compression: Option<String>,
     pub tiff_predictor: Option<String>,
+    pub tiff_level: u8,
     pub tiff_tile: bool,
     pub tiff_pyramid: bool,
     pub tiff_bitdepth: u8,
@@ -207,6 +214,8 @@ impl CompressionFlags {
                 png_bitdepth: opts.png.bitdepth,
                 png_filter: opts.png.filter.clone(),
                 png_colors: opts.png.colors,
+                png_compression: opts.png.compression,
+                png_min_quality: opts.png.min_quality,
                 ..Default::default()
             },
             ImageFormat::Jpeg => CompressionFlags {
@@ -215,6 +224,8 @@ impl CompressionFlags {
                 jpeg_subsample_mode: opts.jpeg.subsample_mode.clone(),
                 jpeg_trellis_quant: opts.jpeg.trellis_quant,
                 jpeg_overshoot_deringing: opts.jpeg.overshoot_deringing,
+                jpeg_optimize_scans: opts.jpeg.optimize_scans,
+                jpeg_quant_table: opts.jpeg.quant_table,
                 jpeg_quantize: opts.jpeg.quantize,
                 jpeg_colors: opts.jpeg.colors,
                 ..Default::default()
@@ -224,6 +235,8 @@ impl CompressionFlags {
                 webp_lossless: opts.webp.lossless,
                 webp_near_lossless: opts.webp.near_lossless,
                 webp_smart_subsample: opts.webp.smart_subsample,
+                webp_smart_deblock: opts.webp.smart_deblock,
+                webp_preset: opts.webp.preset.clone(),
                 webp_alpha_q: opts.webp.alpha_q,
                 webp_quantize: opts.webp.quantize,
                 webp_colors: opts.webp.colors,
@@ -249,6 +262,7 @@ impl CompressionFlags {
             ImageFormat::Tiff => CompressionFlags {
                 tiff_compression: opts.tiff.compression.clone(),
                 tiff_predictor: opts.tiff.predictor.clone(),
+                tiff_level: opts.tiff.level,
                 tiff_tile: opts.tiff.tile,
                 tiff_pyramid: opts.tiff.pyramid,
                 tiff_bitdepth: opts.tiff.bitdepth,
@@ -668,7 +682,8 @@ impl Vips {
             .ok()
     }
 
-    /// Quantize an image with libimagequant and encode as indexed PNG.
+    /// Quantize an image with libimagequant and encode as indexed PNG. Returns `None` if the
+    /// palette can't reach the minimum quality.
     fn compress_png_imagequant(
         &self,
         img: &VipsImage<'_>,
@@ -676,7 +691,7 @@ impl Vips {
         output: &Path,
         quality: u8,
         flags: &CompressionFlags,
-    ) -> Result<u64> {
+    ) -> Result<Option<u64>> {
         let q = quality.clamp(1, 100);
 
         let (width, height, rgba) = self.extract_rgba(img)?;
@@ -691,7 +706,9 @@ impl Vips {
         let mut liq = imagequant::new();
         liq.set_speed(4)
             .map_err(|e| CompressionError::Vips(format!("imagequant: {}", e)))?;
-        liq.set_quality(0, q)
+        // Retries lower the quality, so the minimum has to stay below it
+        let min_quality = flags.png_min_quality.min(q.saturating_sub(15));
+        liq.set_quality(min_quality, q)
             .map_err(|e| CompressionError::Vips(format!("imagequant set_quality: {}", e)))?;
         let max_colors = if flags.png_colors >= 2 {
             flags.png_colors.min(256) as u32
@@ -712,9 +729,16 @@ impl Vips {
             .new_image_borrowed(pixels, width as usize, height as usize, 0.0)
             .map_err(|e| CompressionError::Vips(format!("imagequant new_image: {}", e)))?;
 
-        let mut quantized = liq
-            .quantize(&mut liq_img)
-            .map_err(|e| CompressionError::Vips(format!("imagequant quantize: {}", e)))?;
+        let mut quantized = match liq.quantize(&mut liq_img) {
+            Ok(quantized) => quantized,
+            Err(imagequant::Error::QualityTooLow) => return Ok(None),
+            Err(e) => {
+                return Err(CompressionError::Vips(format!(
+                    "imagequant quantize: {}",
+                    e
+                )))
+            }
+        };
 
         quantized
             .set_dithering_level(1.0)
@@ -754,17 +778,11 @@ impl Vips {
             encoder.set_trns(trns);
         }
 
-        let compression = (((100u8.saturating_sub(q)) as f32 / 100.0) * 9.0)
-            .round()
-            .clamp(0.0, 9.0) as u8;
-        let deflate_level = match compression {
-            0..=1 => 1,
-            2..=5 => 6,
-            _ => 9,
-        };
         // Set these separately: `set_compression` also picks a filter, and row filters
         // make palette-indexed images larger.
-        encoder.set_deflate_compression(png::DeflateCompression::Level(deflate_level));
+        encoder.set_deflate_compression(png::DeflateCompression::Level(
+            flags.png_compression.clamp(1, 9),
+        ));
         encoder.set_filter(png::Filter::NoFilter);
 
         let mut writer = encoder
@@ -784,7 +802,7 @@ impl Vips {
             size,
             q
         );
-        Ok(size)
+        Ok(Some(size))
     }
 
     // -- public API ---------------------------------------------------------
@@ -850,9 +868,14 @@ impl Vips {
     ) -> Result<u64> {
         // Use imagequant for palette mode — much better quantization quality.
         // The png crate can't write interlaced files, so those go through libvips.
-        if flags.png_palette && !flags.png_interlace {
+        let mut palette = flags.png_palette;
+        if palette && !flags.png_interlace {
             match self.compress_png_imagequant(img, input, output, quality, flags) {
-                Ok(size) => return Ok(size),
+                Ok(Some(size)) => return Ok(size),
+                Ok(None) => {
+                    info!("[compression] Too many colours for a palette, saving losslessly");
+                    palette = false;
+                }
                 Err(e) => {
                     warn!(
                         "[compression] imagequant failed, falling back to libvips palette: {}",
@@ -863,20 +886,15 @@ impl Vips {
         }
 
         let q = quality.clamp(1, 100);
-        // Higher quality → less compression effort (lower number)
-        let compression = (((100u8.saturating_sub(q)) as f32 / 100.0) * 9.0)
-            .round()
-            .clamp(0.0, 9.0) as i32;
-
         let out = output_str(output)?;
         let mut parts = vec![
-            format!("compression={}", compression),
+            format!("compression={}", flags.png_compression.clamp(1, 9)),
             format!("Q={}", q),
             "effort=10".to_string(),
             "keep=icc".to_string(),
         ];
 
-        if flags.png_palette {
+        if palette {
             let bitdepth = match flags.png_colors {
                 2 => 1,
                 3..=4 => 2,
@@ -931,6 +949,12 @@ impl Vips {
         ];
         if flags.jpeg_interlace {
             parts.push("interlace=true".to_string());
+            if flags.jpeg_optimize_scans {
+                parts.push("optimize-scans=true".to_string());
+            }
+        }
+        if flags.jpeg_quant_table > 0 {
+            parts.push(format!("quant-table={}", flags.jpeg_quant_table.min(8)));
         }
         if let Some(ref mode) = flags.jpeg_subsample_mode {
             parts.push(format!("subsample-mode={}", mode));
@@ -984,6 +1008,12 @@ impl Vips {
         }
         if flags.webp_smart_subsample {
             parts.push("smart-subsample=true".to_string());
+        }
+        if flags.webp_smart_deblock {
+            parts.push("smart-deblock=true".to_string());
+        }
+        if let Some(ref preset) = flags.webp_preset {
+            parts.push(format!("preset={}", preset));
         }
         if flags.webp_alpha_q > 0 && flags.webp_alpha_q < 100 {
             parts.push(format!("alpha-q={}", flags.webp_alpha_q));
@@ -1111,6 +1141,9 @@ impl Vips {
             format!("predictor={}", predictor),
             "keep=icc".to_string(),
         ];
+        if compression == "deflate" && flags.tiff_level > 0 {
+            parts.push(format!("level={}", flags.tiff_level.min(9)));
+        }
         if flags.tiff_tile {
             parts.push("tile=true".to_string());
         }

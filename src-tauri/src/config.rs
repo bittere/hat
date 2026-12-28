@@ -1,8 +1,14 @@
 use crate::compression::ImageFormat;
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+/// Bump when the recommended format options change, and extend `AppConfig::migrate`.
+const CONFIG_VERSION: u32 = 1;
+
+// The `serde` defaults on these structs describe config files written before a field existed,
+// so they keep the old behaviour. The `Default` impls hold the recommended settings.
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct PngConfig {
     pub quality: u8,
     #[serde(default)]
@@ -17,9 +23,15 @@ pub struct PngConfig {
     pub filter: Option<String>,
     #[serde(default = "default_png_colors")]
     pub colors: u16,
+    /// Deflate level (1-9). Lossless, so it only trades time for size.
+    #[serde(default = "default_level_9")]
+    pub compression: u8,
+    /// Save losslessly if a palette can't reach this quality (0 = always use the palette).
+    #[serde(default)]
+    pub min_quality: u8,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct JpegConfig {
     pub quality: u8,
     #[serde(default)]
@@ -34,13 +46,19 @@ pub struct JpegConfig {
     pub trellis_quant: bool,
     #[serde(default)]
     pub overshoot_deringing: bool,
+    /// Only has an effect together with `interlace`.
+    #[serde(default)]
+    pub optimize_scans: bool,
+    /// mozjpeg quantization table (0-8)
+    #[serde(default)]
+    pub quant_table: u8,
     #[serde(default)]
     pub quantize: bool,
     #[serde(default = "default_quantize_colors")]
     pub colors: u16,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct WebpConfig {
     pub quality: u8,
     #[serde(default)]
@@ -53,6 +71,10 @@ pub struct WebpConfig {
     pub near_lossless: bool,
     #[serde(default)]
     pub smart_subsample: bool,
+    #[serde(default)]
+    pub smart_deblock: bool,
+    #[serde(default)]
+    pub preset: Option<String>,
     #[serde(default = "default_alpha_q")]
     pub alpha_q: u8,
     #[serde(default)]
@@ -61,7 +83,7 @@ pub struct WebpConfig {
     pub colors: u16,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct AvifConfig {
     pub quality: u8,
     #[serde(default)]
@@ -80,7 +102,7 @@ pub struct AvifConfig {
     pub colors: u16,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct HeifConfig {
     pub quality: u8,
     #[serde(default)]
@@ -97,7 +119,7 @@ pub struct HeifConfig {
     pub colors: u16,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct TiffConfig {
     pub quality: u8,
     #[serde(default)]
@@ -106,6 +128,9 @@ pub struct TiffConfig {
     pub compression: Option<String>,
     #[serde(default)]
     pub predictor: Option<String>,
+    /// Deflate level (1-9)
+    #[serde(default = "default_level_6")]
+    pub level: u8,
     #[serde(default)]
     pub tile: bool,
     #[serde(default)]
@@ -134,21 +159,29 @@ fn default_effort_4() -> u8 {
     4
 }
 
+fn default_level_6() -> u8 {
+    6
+}
+
+fn default_level_9() -> u8 {
+    9
+}
+
 fn default_alpha_q() -> u8 {
     100
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct FormatOptions {
     pub png: PngConfig,
     pub jpeg: JpegConfig,
-    #[serde(default = "default_webp_config")]
+    #[serde(default)]
     pub webp: WebpConfig,
-    #[serde(default = "default_avif_config")]
+    #[serde(default)]
     pub avif: AvifConfig,
-    #[serde(default = "default_heif_config")]
+    #[serde(default)]
     pub heif: HeifConfig,
-    #[serde(default = "default_tiff_config")]
+    #[serde(default)]
     pub tiff: TiffConfig,
 }
 
@@ -180,94 +213,132 @@ impl FormatOptions {
     }
 }
 
-fn default_webp_config() -> WebpConfig {
-    WebpConfig {
-        quality: crate::DEFAULT_QUALITY,
-        convert_to: None,
-        effort: 4,
-        lossless: false,
-        near_lossless: false,
-        smart_subsample: false,
-        alpha_q: 100,
-        quantize: false,
-        colors: 256,
-    }
-}
+// Recommended settings. Measured with SSIMULACRA2 on photos and screenshots so that every lossy
+// format lands at about the same visual quality as a JPEG at quality 80.
 
-fn default_avif_config() -> AvifConfig {
-    AvifConfig {
-        quality: crate::DEFAULT_QUALITY,
-        convert_to: None,
-        effort: 4,
-        lossless: false,
-        bitdepth: 0,
-        subsample_mode: None,
-        quantize: false,
-        colors: 256,
-    }
-}
-
-fn default_heif_config() -> HeifConfig {
-    HeifConfig {
-        quality: crate::DEFAULT_QUALITY,
-        convert_to: None,
-        effort: 4,
-        lossless: false,
-        bitdepth: 0,
-        quantize: false,
-        colors: 256,
-    }
-}
-
-fn default_tiff_config() -> TiffConfig {
-    TiffConfig {
-        quality: crate::DEFAULT_QUALITY,
-        convert_to: None,
-        compression: None,
-        predictor: None,
-        tile: false,
-        pyramid: false,
-        bitdepth: 0,
-        quantize: false,
-        colors: 256,
-    }
-}
-
-impl Default for FormatOptions {
+impl Default for PngConfig {
     fn default() -> Self {
-        let q = crate::DEFAULT_QUALITY;
         Self {
-            png: PngConfig {
-                quality: q,
-                palette: false,
-                convert_to: None,
-                interlace: false,
-                bitdepth: 0,
-                filter: None,
-                colors: 256,
-            },
-            jpeg: JpegConfig {
-                quality: q,
-                convert_to: None,
-                optimize_coding: true,
-                interlace: false,
-                subsample_mode: None,
-                trellis_quant: false,
-                overshoot_deringing: false,
-                quantize: false,
-                colors: 256,
-            },
-            webp: default_webp_config(),
-            avif: default_avif_config(),
-            heif: default_heif_config(),
-            tiff: default_tiff_config(),
+            quality: crate::DEFAULT_QUALITY,
+            // About a third of the lossless size; `min_quality` guards images that need more colours
+            palette: true,
+            convert_to: None,
+            interlace: false,
+            bitdepth: 0,
+            filter: None,
+            colors: 256,
+            compression: 9,
+            min_quality: 65,
         }
     }
+}
+
+impl Default for JpegConfig {
+    fn default() -> Self {
+        Self {
+            quality: crate::DEFAULT_QUALITY,
+            convert_to: None,
+            // The options libvips recommends for maximum compression with mozjpeg
+            optimize_coding: true,
+            interlace: true,
+            subsample_mode: None,
+            trellis_quant: true,
+            overshoot_deringing: true,
+            optimize_scans: true,
+            quant_table: 3,
+            quantize: false,
+            colors: 256,
+        }
+    }
+}
+
+impl Default for WebpConfig {
+    fn default() -> Self {
+        Self {
+            quality: crate::DEFAULT_QUALITY,
+            convert_to: None,
+            // 6 takes about twice as long for another 1-2%
+            effort: 5,
+            lossless: false,
+            near_lossless: false,
+            smart_subsample: false,
+            smart_deblock: false,
+            preset: None,
+            alpha_q: 100,
+            quantize: false,
+            colors: 256,
+        }
+    }
+}
+
+impl Default for AvifConfig {
+    fn default() -> Self {
+        Self {
+            // AV1's quality scale runs higher than JPEG's: 65 looks like a JPEG at 80
+            quality: 65,
+            convert_to: None,
+            effort: 4,
+            lossless: false,
+            bitdepth: 0,
+            subsample_mode: None,
+            quantize: false,
+            colors: 256,
+        }
+    }
+}
+
+impl Default for HeifConfig {
+    fn default() -> Self {
+        Self {
+            quality: 65,
+            convert_to: None,
+            effort: 4,
+            lossless: false,
+            bitdepth: 0,
+            quantize: false,
+            colors: 256,
+        }
+    }
+}
+
+impl Default for TiffConfig {
+    fn default() -> Self {
+        Self {
+            quality: crate::DEFAULT_QUALITY,
+            convert_to: None,
+            compression: None,
+            predictor: None,
+            level: 9,
+            tile: false,
+            pyramid: false,
+            bitdepth: 0,
+            quantize: false,
+            colors: 256,
+        }
+    }
+}
+
+/// Switch a format to the recommended settings if its options were never changed from the
+/// ones the app shipped with before `CONFIG_VERSION` 1.
+fn upgrade_untouched<T: DeserializeOwned + Default + PartialEq>(
+    config: &mut T,
+    convert_to: fn(&mut T) -> &mut Option<String>,
+) {
+    // Conversion is a separate choice, so it neither counts as a change nor gets reset
+    let target = convert_to(config).take();
+    let shipped = serde_json::from_value::<T>(serde_json::json!({ "quality": 80 }));
+    if shipped.is_ok_and(|shipped| shipped == *config) {
+        *config = T::default();
+    }
+    *convert_to(config) = target;
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct AppConfig {
+    // Files from before versioning count as version 0, not as the current one
+    #[serde(default)]
+    pub version: u32,
     pub watched_folders: Vec<String>,
     pub quality: u8,
     pub show_background_notification: bool,
@@ -282,12 +353,31 @@ impl Default for AppConfig {
             watched_folders.push(downloads.display().to_string());
         }
         Self {
+            version: CONFIG_VERSION,
             watched_folders,
             quality: crate::DEFAULT_QUALITY,
             show_background_notification: true,
             show_system_notifications: true,
             format_options: FormatOptions::default(),
         }
+    }
+}
+
+impl AppConfig {
+    /// Bring a config from an older version up to date. Returns whether anything changed.
+    fn migrate(&mut self) -> bool {
+        if self.version >= CONFIG_VERSION {
+            return false;
+        }
+        let opts = &mut self.format_options;
+        upgrade_untouched(&mut opts.png, |c| &mut c.convert_to);
+        upgrade_untouched(&mut opts.jpeg, |c| &mut c.convert_to);
+        upgrade_untouched(&mut opts.webp, |c| &mut c.convert_to);
+        upgrade_untouched(&mut opts.avif, |c| &mut c.convert_to);
+        upgrade_untouched(&mut opts.heif, |c| &mut c.convert_to);
+        upgrade_untouched(&mut opts.tiff, |c| &mut c.convert_to);
+        self.version = CONFIG_VERSION;
+        true
     }
 }
 
@@ -298,8 +388,12 @@ pub struct ConfigManager {
 
 impl ConfigManager {
     pub fn load(path: PathBuf) -> Self {
-        let config = crate::storage::load_json(&path);
-        Self { config, path }
+        let config: AppConfig = crate::storage::load_json(&path);
+        let mut manager = Self { config, path };
+        if manager.config.migrate() {
+            let _ = manager.save();
+        }
+        manager
     }
 
     pub fn save(&self) -> Result<(), String> {

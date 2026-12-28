@@ -18,7 +18,7 @@ export function PngPanel({ config, onQualityChange, onFieldChange }: PngPanelPro
 				checked={config.palette}
 				onCheckedChange={(val) => onFieldChange("palette", val)}
 				title="Palette"
-				description="Reduce to indexed colors for smaller file sizes. Best for graphics and icons."
+				description="Reduce to indexed colors for much smaller files. Images that need more colors than that are saved losslessly."
 			/>
 			{config.palette && (
 				<FormatQualitySlider
@@ -29,6 +29,22 @@ export function PngPanel({ config, onQualityChange, onFieldChange }: PngPanelPro
 					max={256}
 				/>
 			)}
+			{config.palette && !config.interlace && (
+				<FormatQualitySlider
+					label="Lossless Below Quality"
+					value={config.min_quality}
+					onValueChange={(val) => onFieldChange("min_quality", val)}
+					min={0}
+					max={100}
+				/>
+			)}
+			<FormatQualitySlider
+				label="Compression Level"
+				value={config.compression}
+				onValueChange={(val) => onFieldChange("compression", val)}
+				min={1}
+				max={9}
+			/>
 			<SettingsSwitch
 				checked={config.interlace}
 				onCheckedChange={(val) => onFieldChange("interlace", val)}

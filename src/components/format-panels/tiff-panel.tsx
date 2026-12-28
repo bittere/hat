@@ -26,6 +26,15 @@ export function TiffPanel({ config, onQualityChange, onFieldChange }: TiffPanelP
 				options={TIFF_COMPRESSION_OPTIONS}
 				placeholder="Deflate (default)"
 			/>
+			{(config.compression ?? "deflate") === "deflate" && (
+				<FormatQualitySlider
+					label="Compression Level"
+					value={config.level}
+					onValueChange={(val) => onFieldChange("level", val)}
+					min={1}
+					max={9}
+				/>
+			)}
 			<OptionSelect
 				label="Predictor"
 				description="Row predictor for lossless compression."

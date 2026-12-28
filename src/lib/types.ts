@@ -39,6 +39,8 @@ export interface PngConfig {
 	bitdepth: number;
 	filter: string | null;
 	colors: number;
+	compression: number;
+	min_quality: number;
 }
 
 export interface JpegConfig {
@@ -49,6 +51,8 @@ export interface JpegConfig {
 	subsample_mode: string | null;
 	trellis_quant: boolean;
 	overshoot_deringing: boolean;
+	optimize_scans: boolean;
+	quant_table: number;
 	quantize: boolean;
 	colors: number;
 }
@@ -60,6 +64,8 @@ export interface WebpConfig {
 	lossless: boolean;
 	near_lossless: boolean;
 	smart_subsample: boolean;
+	smart_deblock: boolean;
+	preset: string | null;
 	alpha_q: number;
 	quantize: boolean;
 	colors: number;
@@ -91,6 +97,7 @@ export interface TiffConfig {
 	convert_to: string | null;
 	compression: string | null;
 	predictor: string | null;
+	level: number;
 	tile: boolean;
 	pyramid: boolean;
 	bitdepth: number;
