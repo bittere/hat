@@ -1,7 +1,7 @@
 use crate::compression::{
     compressed_output_path, CompressionFlags, CompressionRecord, ImageFormat, Vips,
 };
-use log::{error, info};
+use log::info;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -54,12 +54,9 @@ pub fn process_file_with_mode(
 
     // Only wait for file stability on watched/download paths
     if mode == InputMode::Watched {
-        if let Err(e) = wait_for_file_stability(path) {
-            error!(
-                "[processor] File stability check failed for {}: {}",
-                path.display(),
-                e
-            );
+        wait_for_file_stability(path)?;
+        if !path.is_file() {
+            return Err("Not a regular file".to_string());
         }
     }
 
@@ -121,9 +118,18 @@ pub fn process_file_with_mode(
     const QUALITY_STEP: u8 = 10;
 
     let effective_format = convert_to.unwrap_or(format);
-    let img = vips
-        .load_image(path)
-        .map_err(|e| format!("Failed to load {}: {e}", path.display()))?;
+    let img = vips.load_image(path).map_err(|e| {
+        let err_msg = format!("Failed to load {}: {e}", path.display());
+        let _ = app.emit(
+            "compression-failed",
+            &CompressionFailed {
+                initial_path: path.display().to_string(),
+                timestamp,
+                error: err_msg.clone(),
+            },
+        );
+        err_msg
+    })?;
 
     for attempt in 0..=MAX_RETRIES {
         match vips.compress_loaded(
@@ -180,7 +186,8 @@ pub fn process_file_with_mode(
         }
     }
 
-    if success {
+    // A larger file is still what was asked for when converting to another format
+    if success || effective_format != format {
         let record = CompressionRecord {
             initial_path: path.display().to_string(),
             final_path: output.display().to_string(),
@@ -219,19 +226,18 @@ pub fn process_file_with_mode(
                 .builder()
                 .title("Image Compressed")
                 .body(format!(
-                    "{} compressed to {} (saved {}%)",
+                    "{} compressed to {} ({})",
                     file_name,
                     format_bytes(record.compressed_size),
-                    ((record.initial_size - record.compressed_size) as f64
-                        / record.initial_size as f64
-                        * 100.0)
-                        .round()
+                    describe_size_change(record.initial_size, record.compressed_size)
                 ))
                 .show();
         }
 
         Ok(record)
     } else {
+        // Don't leave behind an output that is larger than the original
+        let _ = std::fs::remove_file(&output);
         let err_msg = "Failed to compress file after retries".to_string();
         let _ = app.emit(
             "compression-failed",
@@ -245,6 +251,18 @@ pub fn process_file_with_mode(
     }
 }
 
+fn describe_size_change(initial: u64, compressed: u64) -> String {
+    if initial == 0 {
+        return "size unchanged".to_string();
+    }
+    let percent = (initial.abs_diff(compressed) as f64 / initial as f64 * 100.0).round();
+    if compressed <= initial {
+        format!("saved {percent}%")
+    } else {
+        format!("{percent}% larger")
+    }
+}
+
 fn format_bytes(bytes: u64) -> String {
     let kb = bytes as f64 / 1024.0;
     if kb < 1024.0 {
@@ -254,17 +272,25 @@ fn format_bytes(bytes: u64) -> String {
     format!("{:.1} MB", mb)
 }
 
+/// Wait until the file has stopped growing. Large downloads can take a while, so this only
+/// gives up if the file stays missing or empty.
 fn wait_for_file_stability(path: &Path) -> Result<(), String> {
     let mut last_size = 0;
     let mut stable_count = 0;
     const POLLING_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
     const STABLE_THRESHOLD: u32 = 3; // Must be stable for 300ms
-    const MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+    const MAX_EMPTY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-    let start = std::time::Instant::now();
+    let mut last_non_empty = std::time::Instant::now();
 
-    while start.elapsed() < MAX_WAIT {
+    loop {
         let current_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        if current_size > 0 {
+            last_non_empty = std::time::Instant::now();
+        } else if last_non_empty.elapsed() >= MAX_EMPTY_WAIT {
+            return Err("File never appeared or remained empty".to_string());
+        }
+
         if current_size > 0 && current_size == last_size {
             stable_count += 1;
             if stable_count >= STABLE_THRESHOLD {
@@ -275,11 +301,5 @@ fn wait_for_file_stability(path: &Path) -> Result<(), String> {
             stable_count = 0;
         }
         std::thread::sleep(POLLING_INTERVAL);
-    }
-
-    if last_size > 0 {
-        Ok(()) // We waited long enough, try anyway
-    } else {
-        Err("File never appeared or remained empty".to_string())
     }
 }
