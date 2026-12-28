@@ -2,7 +2,8 @@
 
 A free, local, fast image compressor for Linux, Windows and Mac. Built with AI, guided by a human.
 
-<video src="https://github.com/user-attachments/assets/f0711607-edcc-472d-9271-bed59159b483" alt="Demonstating Hat's automatic compression" title="Demonstating Hat's automatic compression"></video>
+<video src="https://github.com/user-attachments/assets/24b95948-90dc-4918-93e6-7fc6dd7ba849" alt="Demonstating Hat's automatic compression" title="Demonstating Hat's automatic compression"></video>
+
 In this demo, I copied a downloaded Unsplash image to a folder being watched by Hat. Hat detected the new file and automatically compressed it according to the compression settings I had configured in the app. Hat then sent me a system notification (can be turned off) after successfully compressing the image.
 
 ## Why?
