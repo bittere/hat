@@ -137,7 +137,7 @@ pub fn clear_compression_history(log: tauri::State<'_, Mutex<crate::log::Compres
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn recompress(
     path: String,
     previous_quality: u8,
@@ -229,7 +229,7 @@ pub fn recompress(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn convert_image(
     path: String,
     target_format: String,
@@ -371,7 +371,7 @@ pub struct StudioOutput {
     output_size: u64,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn process_studio_image(
     path: String,
     target_format: String,
