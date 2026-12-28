@@ -29,7 +29,8 @@ impl ImageFormat {
             "jpg" | "jpeg" => Some(Self::Jpeg),
             "webp" => Some(Self::WebP),
             "avif" => Some(Self::Avif),
-            "heif" | "heic" => Some(Self::Heif),
+            // No "heif"/"heic": the bundled libvips has no HEVC codec, so it can neither read nor
+            // write them. The rest of the HEIF support is kept for a build that does.
             "tif" | "tiff" => Some(Self::Tiff),
             _ => None,
         }
@@ -1133,8 +1134,18 @@ impl Vips {
         flags: &CompressionFlags,
     ) -> Result<u64> {
         let q = quality.clamp(1, 100);
-        let compression = flags.tiff_compression.as_deref().unwrap_or("deflate");
-        let predictor = flags.tiff_predictor.as_deref().unwrap_or("horizontal");
+        let compression = flags
+            .tiff_compression
+            .as_deref()
+            // Offered by older versions, but not built into the bundled libvips
+            .filter(|c| *c != "zstd")
+            .unwrap_or("deflate");
+        let predictor = flags
+            .tiff_predictor
+            .as_deref()
+            // Offered by older versions, but fails for anything except floating point images
+            .filter(|p| *p != "float")
+            .unwrap_or("horizontal");
         let mut parts = vec![
             format!("compression={}", compression),
             format!("Q={}", q),

@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AvifPanel } from "@/components/format-panels/avif-panel";
-import { HeifPanel } from "@/components/format-panels/heif-panel";
 import { JpegPanel } from "@/components/format-panels/jpeg-panel";
 import { PngPanel } from "@/components/format-panels/png-panel";
 import { TiffPanel } from "@/components/format-panels/tiff-panel";
@@ -103,16 +102,6 @@ export function FormatOptionsEditor({
 						config={options.avif}
 						onQualityChange={(val) => handleQualityChange("avif", val)}
 						onFieldChange={(field, val) => updateField("avif", field, val)}
-					/>
-				</ScrollArea>
-			</TabsPanel>
-
-			<TabsPanel value="heif" className="overflow-hidden">
-				<ScrollArea scrollFade className="h-full">
-					<HeifPanel
-						config={options.heif}
-						onQualityChange={(val) => handleQualityChange("heif", val)}
-						onFieldChange={(field, val) => updateField("heif", field, val)}
 					/>
 				</ScrollArea>
 			</TabsPanel>

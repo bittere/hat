@@ -2,14 +2,14 @@ import type { VariantProps } from "class-variance-authority";
 import type { selectTriggerVariants } from "@/components/ui/select";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "@/components/ui/select";
 
-export type FormatKey = "jpeg" | "png" | "webp" | "avif" | "heif" | "tiff";
+/** Formats the bundled libvips can read and write. HEIF is missing because it has no HEVC codec. */
+export type FormatKey = "jpeg" | "png" | "webp" | "avif" | "tiff";
 
 export const FORMAT_LABELS: { key: FormatKey; label: string }[] = [
 	{ key: "jpeg", label: "JPEG" },
 	{ key: "png", label: "PNG" },
 	{ key: "webp", label: "WebP" },
 	{ key: "avif", label: "AVIF" },
-	{ key: "heif", label: "HEIF" },
 	{ key: "tiff", label: "TIFF" },
 ];
 

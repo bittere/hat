@@ -27,7 +27,8 @@ function rulesFromOptions(options: FormatOptions): ConversionRule[] {
 	const grouped = new Map<FormatKey, FormatKey[]>();
 	for (const { key } of FORMAT_LABELS) {
 		const config = options[key];
-		if (config?.convert_to) {
+		// Skip targets that are no longer supported
+		if (FORMAT_LABELS.some((f) => f.key === config?.convert_to)) {
 			const convertTo = config.convert_to as FormatKey;
 			const existing = grouped.get(convertTo) ?? [];
 			existing.push(key);

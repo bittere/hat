@@ -1,7 +1,7 @@
 import { FormatQualitySlider } from "@/components/format-quality-slider";
 import { OptionSelect } from "@/components/option-select";
 import { SettingsSwitch } from "@/components/ui/settings-switch";
-import { HEIF_BITDEPTH_OPTIONS, SUBSAMPLE_OPTIONS } from "@/lib/format-option-constants";
+import { AVIF_BITDEPTH_OPTIONS, SUBSAMPLE_OPTIONS } from "@/lib/format-option-constants";
 import type { AvifConfig } from "@/lib/types";
 
 interface AvifPanelProps {
@@ -31,7 +31,7 @@ export function AvifPanel({ config, onQualityChange, onFieldChange }: AvifPanelP
 				label="Bit Depth"
 				value={config.bitdepth > 0 ? String(config.bitdepth) : null}
 				onValueChange={(val) => onFieldChange("bitdepth", val ? Number(val) : 0)}
-				options={HEIF_BITDEPTH_OPTIONS}
+				options={AVIF_BITDEPTH_OPTIONS}
 			/>
 			<OptionSelect
 				label="Chroma Subsampling"

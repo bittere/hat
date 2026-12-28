@@ -20,7 +20,7 @@ export const PNG_BITDEPTH_OPTIONS = [
 	{ value: "16", label: "16" },
 ];
 
-export const HEIF_BITDEPTH_OPTIONS = [
+export const AVIF_BITDEPTH_OPTIONS = [
 	{ value: "8", label: "8-bit" },
 	{ value: "10", label: "10-bit" },
 	{ value: "12", label: "12-bit" },
@@ -38,7 +38,6 @@ export const TIFF_COMPRESSION_OPTIONS = [
 export const TIFF_PREDICTOR_OPTIONS = [
 	{ value: "none", label: "None" },
 	{ value: "horizontal", label: "Horizontal" },
-	{ value: "float", label: "Float" },
 ];
 
 export const TIFF_BITDEPTH_OPTIONS = [

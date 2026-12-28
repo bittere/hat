@@ -51,19 +51,23 @@ export function PngPanel({ config, onQualityChange, onFieldChange }: PngPanelPro
 				title="Interlace (Adam7)"
 				description="Enable progressive loading for PNG images."
 			/>
-			<OptionSelect
-				label="Bit Depth"
-				value={config.bitdepth > 0 ? String(config.bitdepth) : null}
-				onValueChange={(val) => onFieldChange("bitdepth", val ? Number(val) : 0)}
-				options={PNG_BITDEPTH_OPTIONS}
-			/>
-			<OptionSelect
-				label="Filter"
-				description="PNG row filter strategy. 'All' enables adaptive filtering."
-				value={config.filter}
-				onValueChange={(val) => onFieldChange("filter", val)}
-				options={PNG_FILTER_OPTIONS}
-			/>
+			{!config.palette && (
+				<>
+					<OptionSelect
+						label="Bit Depth"
+						value={config.bitdepth > 0 ? String(config.bitdepth) : null}
+						onValueChange={(val) => onFieldChange("bitdepth", val ? Number(val) : 0)}
+						options={PNG_BITDEPTH_OPTIONS}
+					/>
+					<OptionSelect
+						label="Filter"
+						description="PNG row filter strategy. 'All' enables adaptive filtering."
+						value={config.filter}
+						onValueChange={(val) => onFieldChange("filter", val)}
+						options={PNG_FILTER_OPTIONS}
+					/>
+				</>
+			)}
 		</div>
 	);
 }

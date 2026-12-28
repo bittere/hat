@@ -16,8 +16,6 @@ const EXTENSION_FORMATS: Record<string, FormatKey> = {
 	png: "png",
 	webp: "webp",
 	avif: "avif",
-	heic: "heif",
-	heif: "heif",
 	tif: "tiff",
 	tiff: "tiff",
 };
@@ -27,7 +25,6 @@ const OUTPUT_EXTENSIONS: Record<FormatKey, string> = {
 	png: "png",
 	webp: "webp",
 	avif: "avif",
-	heif: "heic",
 	tiff: "tiff",
 };
 

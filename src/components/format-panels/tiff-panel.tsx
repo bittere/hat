@@ -35,14 +35,16 @@ export function TiffPanel({ config, onQualityChange, onFieldChange }: TiffPanelP
 					max={9}
 				/>
 			)}
-			<OptionSelect
-				label="Predictor"
-				description="Row predictor for lossless compression."
-				value={config.predictor}
-				onValueChange={(val) => onFieldChange("predictor", val)}
-				options={TIFF_PREDICTOR_OPTIONS}
-				placeholder="Horizontal (default)"
-			/>
+			{["deflate", "lzw"].includes(config.compression ?? "deflate") && (
+				<OptionSelect
+					label="Predictor"
+					description="Row predictor for lossless compression."
+					value={config.predictor}
+					onValueChange={(val) => onFieldChange("predictor", val)}
+					options={TIFF_PREDICTOR_OPTIONS}
+					placeholder="Horizontal (default)"
+				/>
+			)}
 			<SettingsSwitch
 				checked={config.tile}
 				onCheckedChange={(val) => onFieldChange("tile", val)}
@@ -57,6 +59,7 @@ export function TiffPanel({ config, onQualityChange, onFieldChange }: TiffPanelP
 			/>
 			<OptionSelect
 				label="Bit Depth"
+				description="Only applies to greyscale images."
 				value={config.bitdepth > 0 ? String(config.bitdepth) : null}
 				onValueChange={(val) => onFieldChange("bitdepth", val ? Number(val) : 0)}
 				options={TIFF_BITDEPTH_OPTIONS}
