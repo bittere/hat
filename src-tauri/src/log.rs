@@ -1,5 +1,4 @@
 use crate::compression::CompressionRecord;
-use log::error;
 use std::path::PathBuf;
 
 pub struct CompressionLog {
@@ -9,10 +8,7 @@ pub struct CompressionLog {
 
 impl CompressionLog {
     pub fn load(path: PathBuf) -> Self {
-        let records = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let records = crate::storage::load_json(&path);
         Self { records, path }
     }
 
@@ -27,18 +23,6 @@ impl CompressionLog {
     }
 
     pub fn save(&self) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
-            if let Err(e) = std::fs::create_dir_all(parent) {
-                error!("Failed to create log directory: {}", e);
-                return Err(format!("Failed to create log directory: {}", e));
-            }
-        }
-        if let Ok(json) = serde_json::to_string_pretty(&self.records) {
-            if let Err(e) = std::fs::write(&self.path, json) {
-                error!("Failed to save log: {}", e);
-                return Err(format!("Failed to save log: {}", e));
-            }
-        }
-        Ok(())
+        crate::storage::save_json(&self.path, &self.records)
     }
 }

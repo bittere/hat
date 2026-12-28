@@ -4,6 +4,7 @@ mod config;
 mod log;
 mod platform;
 mod processor;
+mod storage;
 mod tray;
 mod watcher;
 use std::sync::{

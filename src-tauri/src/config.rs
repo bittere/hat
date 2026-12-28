@@ -1,7 +1,6 @@
 use crate::compression::ImageFormat;
-use log::error;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct PngConfig {
@@ -267,12 +266,12 @@ impl Default for FormatOptions {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(default)]
 pub struct AppConfig {
     pub watched_folders: Vec<String>,
     pub quality: u8,
     pub show_background_notification: bool,
     pub show_system_notifications: bool,
-    #[serde(default)]
     pub format_options: FormatOptions,
 }
 
@@ -299,32 +298,22 @@ pub struct ConfigManager {
 
 impl ConfigManager {
     pub fn load(path: PathBuf) -> Self {
-        let config = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-
+        let config = crate::storage::load_json(&path);
         Self { config, path }
     }
 
     pub fn save(&self) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
-            if let Err(e) = std::fs::create_dir_all(parent) {
-                error!("Failed to create config directory: {}", e);
-                return Err(format!("Failed to create config directory: {}", e));
-            }
-        }
-        if let Ok(json) = serde_json::to_string_pretty(&self.config) {
-            if let Err(e) = std::fs::write(&self.path, json) {
-                error!("Failed to save config: {}", e);
-                return Err(format!("Failed to save config: {}", e));
-            }
-        }
-        Ok(())
+        crate::storage::save_json(&self.path, &self.config)
     }
 
     pub fn add_folder(&mut self, folder: String) {
-        if !self.config.watched_folders.contains(&folder) {
+        // Compare as paths so that "/a" and "/a/" count as the same folder
+        let exists = self
+            .config
+            .watched_folders
+            .iter()
+            .any(|f| Path::new(f) == Path::new(&folder));
+        if !exists {
             self.config.watched_folders.push(folder);
             let _ = self.save();
         }
