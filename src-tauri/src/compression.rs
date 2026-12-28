@@ -776,6 +776,8 @@ impl Vips {
     // -- format implementations ---------------------------------------------
     // Options are passed via vips filename suffix syntax so we never call
     // variadic C functions through libloading.
+    // `keep=icc` drops EXIF and other metadata but keeps the colour profile, without
+    // which wide-gamut photos change colour.
 
     pub fn compress_png(
         &self,
@@ -810,7 +812,7 @@ impl Vips {
             format!("compression={}", compression),
             format!("Q={}", q),
             "effort=10".to_string(),
-            "strip".to_string(),
+            "keep=icc".to_string(),
         ];
 
         if flags.png_palette {
@@ -861,8 +863,10 @@ impl Vips {
         let q = quality.clamp(1, 100);
         let mut parts = vec![
             format!("Q={}", q),
-            "strip=true".to_string(),
+            "keep=icc".to_string(),
             format!("optimize-coding={}", flags.jpeg_optimize_coding),
+            // JPEG has no alpha: flatten transparency onto white instead of black
+            "background=255".to_string(),
         ];
         if flags.jpeg_interlace {
             parts.push("interlace=true".to_string());
@@ -930,7 +934,7 @@ impl Vips {
         let mut parts = vec![
             format!("Q={}", q),
             format!("effort={}", effort),
-            "strip=true".to_string(),
+            "keep=icc".to_string(),
         ];
         if flags.webp_lossless {
             parts.push("lossless=true".to_string());
@@ -998,7 +1002,7 @@ impl Vips {
         let mut parts = vec![
             format!("Q={}", q),
             format!("effort={}", effort),
-            "strip=true".to_string(),
+            "keep=icc".to_string(),
         ];
         if flags.avif_lossless {
             parts.push("lossless=true".to_string());
@@ -1063,7 +1067,7 @@ impl Vips {
         let mut parts = vec![
             format!("Q={}", q),
             format!("effort={}", effort),
-            "strip=true".to_string(),
+            "keep=icc".to_string(),
         ];
         if flags.heif_lossless {
             parts.push("lossless=true".to_string());
@@ -1123,7 +1127,7 @@ impl Vips {
             format!("compression={}", compression),
             format!("Q={}", q),
             format!("predictor={}", predictor),
-            "strip=true".to_string(),
+            "keep=icc".to_string(),
         ];
         if flags.tiff_tile {
             parts.push("tile=true".to_string());
