@@ -36,7 +36,7 @@ jobs:
     name: Lint & Format Checks
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # 1. Setup Deno so we can run your scripts
       - name: Setup Deno
@@ -97,7 +97,7 @@ jobs:
             libvips_target: win32-x64
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup Deno
         uses: denoland/setup-deno@v2
@@ -151,57 +151,34 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }}
 
-      - name: Upload .deb for Arch packaging
+      # Repackages the .deb built above. makepkg only exists on Arch, so it runs in a container.
+      - name: Build Arch Linux package
         if: matrix.platform == 'ubuntu-22.04'
-        uses: actions/upload-artifact@v4
-        with:
-          name: hat-deb
-          path: src-tauri/target/release/bundle/deb/*.deb
-          if-no-files-found: error
-
-  # 3. ARCH LINUX PACKAGE (repackages the .deb)
-  package-arch:
-    name: Package (Arch Linux)
-    needs: build-tauri
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    container: archlinux:base-devel
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Download .deb
-        uses: actions/download-artifact@v4
-        with:
-          name: hat-deb
-          path: packaging/arch
-
-      - name: Build package
         working-directory: packaging/arch
         run: |
+          cp ../../src-tauri/target/release/bundle/deb/hat_*_amd64.deb ../../LICENSE .
           deb=$(ls hat_*_amd64.deb)
           version=${deb#hat_}
           export HAT_VERSION=${version%_amd64.deb}
-          cp ../../LICENSE .
-          # makepkg refuses to run as root
-          useradd -m builder
-          chown -R builder .
-          # --nodeps: files are only repackaged, so runtime dependencies aren't needed here
-          runuser -u builder -- makepkg --nodeps
-          pacman -Qip ./*.pkg.tar.zst
+          # makepkg refuses to run as root, so use a user matching the runner's uid.
+          # --nodeps: files are only repackaged, so runtime dependencies aren't needed here.
+          docker run --rm -e HAT_VERSION -v "$PWD:/pkg" -w /pkg archlinux:base-devel bash -euc '
+            useradd -m -u "$(stat -c %u .)" builder
+            runuser -u builder -- makepkg --nodeps
+            pacman -Qip ./*.pkg.tar.zst
+          '
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload Arch Linux package artifact
+        if: matrix.platform == 'ubuntu-22.04'
+        uses: actions/upload-artifact@v7
         with:
           name: hat-arch
           path: packaging/arch/*.pkg.tar.zst
           if-no-files-found: error
 
-      - name: Attach to release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Attach Arch Linux package to release
+        if: matrix.platform == 'ubuntu-22.04' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-        run: |
-          pacman -Syu --noconfirm github-cli
-          gh release upload "$TAG" packaging/arch/*.pkg.tar.zst --clobber
+        run: gh release upload "$TAG" packaging/arch/*.pkg.tar.zst --clobber
