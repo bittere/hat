@@ -39,14 +39,24 @@ pub fn create_main_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Closing the main window destroys it, which frees the webview's memory while the app keeps
-/// running in the tray.
+/// Closing the main window keeps the app running in the tray. The window is only hidden, unless
+/// `free_memory_on_close` is on: then it is destroyed, which frees the webview's memory.
 pub fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if window.label() != MAIN_WINDOW {
         return;
     }
     match event {
-        tauri::WindowEvent::CloseRequested { .. } => notify_running_in_background(window),
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            let free_memory = window
+                .state::<Mutex<crate::config::ConfigManager>>()
+                .lock()
+                .is_ok_and(|c| c.config.free_memory_on_close);
+            if !free_memory {
+                let _ = window.hide();
+                api.prevent_close();
+            }
+            notify_running_in_background(window);
+        }
         // The frontend is gone before it can clean up after itself
         tauri::WindowEvent::Destroyed => crate::commands::remove_studio_previews(),
         _ => {}
@@ -60,7 +70,10 @@ fn notify_running_in_background(window: &tauri::Window) {
         .map(|c| c.config.show_background_notification)
         .unwrap_or(true);
 
-    if show_notif && !HAS_NOTIFIED_ON_CLOSE.swap(true, Ordering::Relaxed) {
+    if show_notif
+        && !crate::background::was_restarted()
+        && !HAS_NOTIFIED_ON_CLOSE.swap(true, Ordering::Relaxed)
+    {
         let _ = window
             .notification()
             .builder()

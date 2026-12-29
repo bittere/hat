@@ -345,6 +345,8 @@ pub struct AppConfig {
     pub quality: u8,
     pub show_background_notification: bool,
     pub show_system_notifications: bool,
+    /// Destroy the window instead of hiding it when it is closed.
+    pub free_memory_on_close: bool,
     pub format_options: FormatOptions,
 }
 
@@ -360,6 +362,7 @@ impl Default for AppConfig {
             quality: crate::DEFAULT_QUALITY,
             show_background_notification: true,
             show_system_notifications: true,
+            free_memory_on_close: false,
             format_options: FormatOptions::default(),
         }
     }
@@ -442,6 +445,11 @@ impl ConfigManager {
 
     pub fn set_show_system_notifications(&mut self, show: bool) {
         self.config.show_system_notifications = show;
+        let _ = self.save();
+    }
+
+    pub fn set_free_memory_on_close(&mut self, enabled: bool) {
+        self.config.free_memory_on_close = enabled;
         let _ = self.save();
     }
 

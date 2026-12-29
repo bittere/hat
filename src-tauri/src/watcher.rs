@@ -36,8 +36,12 @@ pub fn init_watcher(app: &tauri::AppHandle) {
 
     app.manage(VipsState { vips: vips.clone() });
 
-    let handle = app.clone();
-    let recent_files: Arc<Mutex<HashMap<PathBuf, Instant>>> = Arc::new(Mutex::new(HashMap::new()));
+    let new_files = Arc::new(NewFiles {
+        app: app.clone(),
+        vips,
+        recent: Mutex::new(HashMap::new()),
+    });
+    let files = new_files.clone();
     let watcher_res = notify::recommended_watcher(move |res: Result<Event, _>| {
         if let Err(ref e) = res {
             error!("[watcher] Watch error: {e}");
@@ -66,69 +70,7 @@ pub fn init_watcher(app: &tauri::AppHandle) {
                         continue;
                     }
 
-                    // Skip temporary/incomplete download files
-                    if let Some(ext) = file_path.extension().and_then(|e| e.to_str()) {
-                        let ext_lower = ext.to_lowercase();
-                        if ext_lower == "tmp" || ext_lower == "crdownload" || ext_lower == "part" {
-                            info!("[watcher] Skipping temporary file: {}", path.display());
-                            continue;
-                        }
-                    }
-
-                    // Skip files that are already compressed outputs
-                    if let Some(stem) = file_path.file_stem().and_then(|s| s.to_str()) {
-                        if stem.ends_with("_compressed") {
-                            info!("[watcher] Skipping compressed file: {}", path.display());
-                            continue;
-                        }
-                    }
-
-                    // Deduplicate rapid events for the same file (e.g. Create + Rename)
-                    {
-                        let mut map = recent_files.lock().unwrap();
-                        // Prune entries older than 5s
-                        map.retain(|_, t| t.elapsed().as_secs() < 5);
-                        let canon = file_path.to_path_buf();
-                        if let Some(prev) = map.get(&canon) {
-                            if prev.elapsed().as_secs() < 3 {
-                                info!("[watcher] Skipping duplicate event for: {}", path.display());
-                                continue;
-                            }
-                        }
-                        map.insert(canon, Instant::now());
-                    }
-
-                    let format = ImageFormat::from_path(file_path);
-                    info!(
-                        "[watcher] File detected ({:?}): {} [format: {:?}]",
-                        event.kind,
-                        path.display(),
-                        format
-                    );
-
-                    let payload = NewFile {
-                        path: path.display().to_string(),
-                    };
-                    match handle.emit("new-download", &payload) {
-                        Ok(_) => {
-                            info!("[watcher] Emitted event for: {}", path.display())
-                        }
-                        Err(e) => error!("[watcher] Failed to emit event: {e}"),
-                    }
-
-                    // Auto-compress if it's a supported image format
-                    if format.is_some() {
-                        if let Some(ref vips) = vips {
-                            let h = handle.clone();
-                            let v = vips.clone();
-                            let p = path.to_path_buf();
-                            std::thread::spawn(move || {
-                                if let Err(e) = crate::processor::process_file(&h, &v, &p) {
-                                    error!("[watcher] Failed to process {}: {e}", p.display());
-                                }
-                            });
-                        }
-                    }
+                    files.handle(file_path);
                 }
             }
         }
@@ -151,8 +93,8 @@ pub fn init_watcher(app: &tauri::AppHandle) {
 
     let mut final_watcher = watcher;
     if let Some(ref mut w) = final_watcher {
-        for folder in initial_folders {
-            let path = Path::new(&folder);
+        for folder in &initial_folders {
+            let path = Path::new(folder);
             if path.exists() {
                 if let Err(e) = w.watch(path, RecursiveMode::NonRecursive) {
                     error!("Failed to watch directory {}: {}", folder, e);
@@ -163,7 +105,93 @@ pub fn init_watcher(app: &tauri::AppHandle) {
         }
     }
 
+    for path in crate::background::missed_files(&initial_folders) {
+        new_files.handle(&path);
+    }
+
     app.manage(WatcherHandle {
         watcher: Mutex::new(final_watcher),
     });
+}
+
+/// Handles files that appeared in a watched folder.
+struct NewFiles {
+    app: tauri::AppHandle,
+    vips: Option<Arc<Vips>>,
+    recent: Mutex<HashMap<PathBuf, Instant>>,
+}
+
+impl NewFiles {
+    fn handle(&self, file_path: &Path) {
+        // Skip temporary/incomplete download files
+        if let Some(ext) = file_path.extension().and_then(|e| e.to_str()) {
+            let ext_lower = ext.to_lowercase();
+            if ext_lower == "tmp" || ext_lower == "crdownload" || ext_lower == "part" {
+                info!("[watcher] Skipping temporary file: {}", file_path.display());
+                return;
+            }
+        }
+
+        // Skip files that are already compressed outputs
+        if let Some(stem) = file_path.file_stem().and_then(|s| s.to_str()) {
+            if stem.ends_with("_compressed") {
+                info!(
+                    "[watcher] Skipping compressed file: {}",
+                    file_path.display()
+                );
+                return;
+            }
+        }
+
+        // Deduplicate rapid events for the same file (e.g. Create + Rename)
+        {
+            let mut map = self.recent.lock().unwrap();
+            // Prune entries older than 5s
+            map.retain(|_, t| t.elapsed().as_secs() < 5);
+            let canon = file_path.to_path_buf();
+            if let Some(prev) = map.get(&canon) {
+                if prev.elapsed().as_secs() < 3 {
+                    info!(
+                        "[watcher] Skipping duplicate event for: {}",
+                        file_path.display()
+                    );
+                    return;
+                }
+            }
+            map.insert(canon, Instant::now());
+        }
+
+        let format = ImageFormat::from_path(file_path);
+        info!(
+            "[watcher] File detected: {} [format: {:?}]",
+            file_path.display(),
+            format
+        );
+
+        let payload = NewFile {
+            path: file_path.display().to_string(),
+        };
+        match self.app.emit("new-download", &payload) {
+            Ok(_) => {
+                info!("[watcher] Emitted event for: {}", file_path.display())
+            }
+            Err(e) => error!("[watcher] Failed to emit event: {e}"),
+        }
+
+        // Auto-compress if it's a supported image format
+        if format.is_some() {
+            if let Some(ref vips) = self.vips {
+                let h = self.app.clone();
+                let v = vips.clone();
+                let p = file_path.to_path_buf();
+                let job = crate::background::Job::begin();
+                std::thread::spawn(move || {
+                    let _job = job;
+                    if let Err(e) = crate::processor::process_file(&h, &v, &p) {
+                        error!("[watcher] Failed to process {}: {e}", p.display());
+                    }
+                });
+            }
+        }
+    }
 }

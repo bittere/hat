@@ -1,4 +1,5 @@
 mod autostart;
+mod background;
 mod commands;
 mod compression;
 mod config;
@@ -16,6 +17,8 @@ pub const DEFAULT_QUALITY: u8 = 80;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    background::init();
+
     let mut builder = tauri::Builder::default();
 
     #[cfg(desktop)]
@@ -56,6 +59,8 @@ pub fn run() {
             commands::set_show_background_notification,
             commands::get_show_system_notifications,
             commands::set_show_system_notifications,
+            commands::get_free_memory_on_close,
+            commands::set_free_memory_on_close,
             commands::get_format_options,
             commands::set_format_options,
             commands::reset_config,
@@ -97,14 +102,15 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app, event| {
-            // Without a code the last window was closed: keep running in the tray.
+        .run(|app, event| {
+            // Without a code the last window was destroyed: keep running in the tray.
             // Quitting goes through `app.exit`, which sets one.
             if let tauri::RunEvent::ExitRequested {
                 code: None, api, ..
             } = event
             {
                 api.prevent_exit();
+                background::restart_when_idle(app);
             }
         });
 }

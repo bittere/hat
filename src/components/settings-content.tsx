@@ -66,6 +66,7 @@ export function SettingsContent({
 	const [showBackgroundNotification, setShowBackgroundNotification] = useState(true);
 	const [showSystemNotifications, setShowSystemNotifications] = useState(true);
 	const [autostart, setAutostart] = useState(false);
+	const [freeMemoryOnClose, setFreeMemoryOnClose] = useState(false);
 	const [internalTab, setInternalTab] = useState("compression");
 	const { theme, setTheme } = useTheme();
 
@@ -76,6 +77,7 @@ export function SettingsContent({
 		invoke<boolean>("get_show_background_notification").then(setShowBackgroundNotification);
 		invoke<boolean>("get_show_system_notifications").then(setShowSystemNotifications);
 		isEnabled().then(setAutostart);
+		invoke<boolean>("get_free_memory_on_close").then(setFreeMemoryOnClose);
 	}, []);
 
 	const performSearch = useCallback(async (query: string) => {
@@ -182,6 +184,15 @@ export function SettingsContent({
 		}
 	};
 
+	const handleToggleFreeMemoryOnClose = async (checked: boolean) => {
+		try {
+			await invoke("set_free_memory_on_close", { value: checked });
+			setFreeMemoryOnClose(checked);
+		} catch (err) {
+			console.error("Failed to update background memory setting", err);
+		}
+	};
+
 	const handleReset = async () => {
 		if (onResetConfig) {
 			await onResetConfig();
@@ -189,6 +200,7 @@ export function SettingsContent({
 			invoke<boolean>("get_show_background_notification").then(setShowBackgroundNotification);
 			invoke<boolean>("get_show_system_notifications").then(setShowSystemNotifications);
 			isEnabled().then(setAutostart);
+			invoke<boolean>("get_free_memory_on_close").then(setFreeMemoryOnClose);
 		}
 	};
 
@@ -390,6 +402,13 @@ export function SettingsContent({
 						onCheckedChange={handleToggleAutostart}
 						title="Launch at Startup"
 						description="Automatically start Hat in the tray when you log in to your computer."
+					/>
+					<SettingsSwitch
+						checked={freeMemoryOnClose}
+						onCheckedChange={handleToggleFreeMemoryOnClose}
+						title="Reduce Background Memory"
+						badge="Experimental"
+						description="Unload the interface when the window is closed. Hat keeps compressing in the tray, but takes slightly longer to reopen."
 					/>
 					<div className="border-t pt-4">
 						<div className="flex flex-col gap-2">

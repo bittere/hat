@@ -41,6 +41,9 @@ imagequant = "4"
 png = "0.18"
 tauri-plugin-autostart = "2.5.1"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 
 [profile.dev]
 incremental = true # Compile your binary in smaller steps.

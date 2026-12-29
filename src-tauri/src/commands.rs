@@ -69,6 +69,24 @@ pub fn set_show_system_notifications(
 }
 
 #[tauri::command]
+pub fn get_free_memory_on_close(
+    config: tauri::State<'_, Mutex<crate::config::ConfigManager>>,
+) -> Result<bool, String> {
+    let config_manager = config.lock().map_err(|e| e.to_string())?;
+    Ok(config_manager.config.free_memory_on_close)
+}
+
+#[tauri::command]
+pub fn set_free_memory_on_close(
+    value: bool,
+    config: tauri::State<'_, Mutex<crate::config::ConfigManager>>,
+) -> Result<bool, String> {
+    let mut config_manager = config.lock().map_err(|e| e.to_string())?;
+    config_manager.set_free_memory_on_close(value);
+    Ok(value)
+}
+
+#[tauri::command]
 pub fn get_format_options(
     config: tauri::State<'_, Mutex<crate::config::ConfigManager>>,
 ) -> Result<crate::config::FormatOptions, String> {
@@ -144,6 +162,7 @@ pub fn recompress(
     app: tauri::AppHandle,
     vips_state: tauri::State<'_, VipsState>,
 ) -> Result<(), String> {
+    let _job = crate::background::Job::begin();
     let vips = vips_state
         .inner()
         .vips
@@ -242,6 +261,7 @@ pub fn convert_image(
     app: tauri::AppHandle,
     vips_state: tauri::State<'_, VipsState>,
 ) -> Result<(), String> {
+    let _job = crate::background::Job::begin();
     let vips = vips_state
         .inner()
         .vips
@@ -337,6 +357,7 @@ pub async fn compress_files(
     app: tauri::AppHandle,
     vips_state: tauri::State<'_, VipsState>,
 ) -> Result<(), String> {
+    let _job = crate::background::Job::begin();
     let vips = vips_state
         .inner()
         .vips
@@ -380,6 +401,7 @@ pub fn process_studio_image(
     output_path: Option<String>,
     vips_state: tauri::State<'_, VipsState>,
 ) -> Result<StudioOutput, String> {
+    let _job = crate::background::Job::begin();
     let vips = vips_state
         .inner()
         .vips

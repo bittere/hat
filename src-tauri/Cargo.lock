@@ -1459,6 +1459,7 @@ version = "0.1.0"
 dependencies = [
  "dirs 7.0.0",
  "imagequant",
+ "libc",
  "libloading",
  "log",
  "notify",
