@@ -441,6 +441,22 @@ pub fn cleanup_studio_preview(path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Removes every leftover studio preview from the temp directory.
+pub fn remove_studio_previews() {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(STUDIO_PREVIEW_PREFIX)
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 #[tauri::command]
 pub fn get_watched_folders(
     config: tauri::State<'_, Mutex<crate::config::ConfigManager>>,

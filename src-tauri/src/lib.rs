@@ -7,15 +7,11 @@ mod processor;
 mod storage;
 mod tray;
 mod watcher;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Mutex,
-};
+mod window;
+use std::sync::Mutex;
 use tauri::Manager;
-use tauri_plugin_notification::NotificationExt;
 
 pub const DEFAULT_QUALITY: u8 = 80;
-pub static HAS_NOTIFIED_ON_CLOSE: AtomicBool = AtomicBool::new(false);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -25,11 +21,7 @@ pub fn run() {
     {
         builder = builder
             .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
+                window::show_main_window(app);
             }))
             .plugin(tauri_plugin_autostart::init(
                 tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -67,36 +59,11 @@ pub fn run() {
             commands::open_config_dir,
             commands::quit_app,
         ])
+        .on_window_event(window::handle_window_event)
         .setup(|app| {
-            let window = app.get_webview_window("main").unwrap();
+            let window = app.get_webview_window(window::MAIN_WINDOW).unwrap();
             let icon = platform::load_icon();
             window.set_icon(icon.clone())?;
-
-            let window_clone = window.clone();
-            let app_handle = app.handle().clone();
-            window.on_window_event(move |event| {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    let _ = window_clone.hide();
-                    api.prevent_close();
-
-                    let config = app_handle.state::<Mutex<crate::config::ConfigManager>>();
-                    let show_notif = if let Ok(c) = config.lock() {
-                        c.config.show_background_notification
-                    } else {
-                        true
-                    };
-
-                    if show_notif && !HAS_NOTIFIED_ON_CLOSE.load(Ordering::Relaxed) {
-                        let _ = app_handle
-                            .notification()
-                            .builder()
-                            .title("Hat")
-                            .body("Hat is compressing images as they arrive in the background.")
-                            .show();
-                        HAS_NOTIFIED_ON_CLOSE.store(true, Ordering::Relaxed);
-                    }
-                }
-            });
 
             tray::setup_tray(app, icon)?;
 
@@ -121,6 +88,16 @@ pub fn run() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, event| {
+            // Without a code the last window was closed: keep running in the tray.
+            // Quitting goes through `app.exit`, which sets one.
+            if let tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } = event
+            {
+                api.prevent_exit();
+            }
+        });
 }
