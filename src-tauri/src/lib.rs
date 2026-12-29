@@ -1,3 +1,4 @@
+mod autostart;
 mod commands;
 mod compression;
 mod config;
@@ -20,12 +21,14 @@ pub fn run() {
     #[cfg(desktop)]
     {
         builder = builder
-            .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-                window::show_main_window(app);
+            .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+                if !autostart::is_hidden_launch(args) {
+                    window::show_main_window(app);
+                }
             }))
             .plugin(tauri_plugin_autostart::init(
                 tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-                None,
+                Some(vec![autostart::HIDDEN_ARG]),
             ));
     }
 
@@ -61,11 +64,7 @@ pub fn run() {
         ])
         .on_window_event(window::handle_window_event)
         .setup(|app| {
-            let window = app.get_webview_window(window::MAIN_WINDOW).unwrap();
-            let icon = platform::load_icon();
-            window.set_icon(icon.clone())?;
-
-            tray::setup_tray(app, icon)?;
+            tray::setup_tray(app, platform::load_icon())?;
 
             // Initialize Managed State
             let config_path = app
@@ -74,7 +73,11 @@ pub fn run() {
                 .expect("config dir")
                 .join("config.json");
             let config_manager = crate::config::ConfigManager::load(config_path);
+            let migrated_from = config_manager.migrated_from;
             app.manage(Mutex::new(config_manager));
+            if migrated_from.is_some_and(|v| v < config::HIDDEN_AUTOSTART_VERSION) {
+                autostart::refresh_entry(app.handle());
+            }
 
             let log_path = app
                 .path()
@@ -85,6 +88,10 @@ pub fn run() {
             app.manage(Mutex::new(compression_log));
 
             watcher::init_watcher(app.handle());
+
+            if !autostart::is_hidden_launch(std::env::args()) {
+                window::create_main_window(app.handle())?;
+            }
 
             Ok(())
         })

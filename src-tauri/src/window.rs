@@ -24,7 +24,7 @@ pub fn show_main_window(app: &tauri::AppHandle) {
     });
 }
 
-fn create_main_window(app: &tauri::AppHandle) -> tauri::Result<()> {
+pub fn create_main_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     let config = app
         .config()
         .app
@@ -35,7 +35,8 @@ fn create_main_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     let window = WebviewWindowBuilder::from_config(app, config)?
         .icon(crate::platform::load_icon())?
         .build()?;
-    window.set_focus()
+    let _ = window.set_focus();
+    Ok(())
 }
 
 /// Closing the main window destroys it, which frees the webview's memory while the app keeps

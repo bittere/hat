@@ -2,8 +2,10 @@ use crate::compression::ImageFormat;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// Bump when the recommended format options change, and extend `AppConfig::migrate`.
-const CONFIG_VERSION: u32 = 1;
+/// Bump when existing installs need a one-time change, and extend `AppConfig::migrate`.
+const CONFIG_VERSION: u32 = 2;
+/// Since this version, login entries start Hat hidden.
+pub const HIDDEN_AUTOSTART_VERSION: u32 = 2;
 
 // The `serde` defaults on these structs describe config files written before a field existed,
 // so they keep the old behaviour. The `Default` impls hold the recommended settings.
@@ -364,33 +366,43 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    /// Bring a config from an older version up to date. Returns whether anything changed.
-    fn migrate(&mut self) -> bool {
-        if self.version >= CONFIG_VERSION {
-            return false;
+    /// Bring a config from an older version up to date. Returns that version if it was older.
+    fn migrate(&mut self) -> Option<u32> {
+        let previous = self.version;
+        if previous >= CONFIG_VERSION {
+            return None;
         }
-        let opts = &mut self.format_options;
-        upgrade_untouched(&mut opts.png, |c| &mut c.convert_to);
-        upgrade_untouched(&mut opts.jpeg, |c| &mut c.convert_to);
-        upgrade_untouched(&mut opts.webp, |c| &mut c.convert_to);
-        upgrade_untouched(&mut opts.avif, |c| &mut c.convert_to);
-        upgrade_untouched(&mut opts.heif, |c| &mut c.convert_to);
-        upgrade_untouched(&mut opts.tiff, |c| &mut c.convert_to);
+        if previous < 1 {
+            let opts = &mut self.format_options;
+            upgrade_untouched(&mut opts.png, |c| &mut c.convert_to);
+            upgrade_untouched(&mut opts.jpeg, |c| &mut c.convert_to);
+            upgrade_untouched(&mut opts.webp, |c| &mut c.convert_to);
+            upgrade_untouched(&mut opts.avif, |c| &mut c.convert_to);
+            upgrade_untouched(&mut opts.heif, |c| &mut c.convert_to);
+            upgrade_untouched(&mut opts.tiff, |c| &mut c.convert_to);
+        }
         self.version = CONFIG_VERSION;
-        true
+        Some(previous)
     }
 }
 
 pub struct ConfigManager {
     pub config: AppConfig,
+    /// The version the config was upgraded from when it was loaded, if any.
+    pub migrated_from: Option<u32>,
     path: PathBuf,
 }
 
 impl ConfigManager {
     pub fn load(path: PathBuf) -> Self {
-        let config: AppConfig = crate::storage::load_json(&path);
-        let mut manager = Self { config, path };
-        if manager.config.migrate() {
+        let mut config: AppConfig = crate::storage::load_json(&path);
+        let migrated_from = config.migrate();
+        let manager = Self {
+            config,
+            migrated_from,
+            path,
+        };
+        if migrated_from.is_some() {
             let _ = manager.save();
         }
         manager

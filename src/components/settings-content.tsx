@@ -389,7 +389,7 @@ export function SettingsContent({
 						checked={autostart}
 						onCheckedChange={handleToggleAutostart}
 						title="Launch at Startup"
-						description="Automatically start Hat when you log in to your computer."
+						description="Automatically start Hat in the tray when you log in to your computer."
 					/>
 					<div className="border-t pt-4">
 						<div className="flex flex-col gap-2">
